@@ -1497,6 +1497,7 @@ function pdfRecipient(req,res) {
   return createHmac('sha256',secret).update('telegram-pdf:'+chatId).digest('hex');
 }
 // The native SendPulse panel and the Telegram in-app page share one state.
+const geoTestContact=chatId=>(process.env.GEO_TEST_TELEGRAM_IDS||'').split(',').map(v=>v.trim()).includes(String(chatId));
 const geoEnabled=()=>process.env.GEO_FUNNEL_ENABLED==='true'&&Boolean(geoStore);
 const geoBase=req=>process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`;
 const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
@@ -1514,7 +1515,7 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
   const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision});
-  if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone);
+  if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
   res.json({...await geoResult(req,token,session,report),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
   void geoCrmWorker().catch(()=>{});
   void geoWorker().catch(()=>console.warn('GEO worker unavailable'));
@@ -1576,7 +1577,9 @@ app.post('/api/sendpulse-report', async (req, res) => {
 
     // Record authenticated contact independently from PDF generation/delivery.
     let conversionStatus = 'no_contact';
-    if (phone) {
+    const geoTest=guarded&&geoTestContact(chatId);
+    if(geoTest)conversionStatus='test_ignored';
+    if (phone&&!geoTest) {
       const event = makeContactEvent(phone, report.attribution);
       conversionStatus = !event ? 'invalid_contact_or_denied' : !conversionOutbox ? 'storage_not_configured' :
         !trustedSendPulse(req.get('x-sendpulse-tracking-secret'), process.env.SENDPULSE_TRACKING_SECRET) ? 'unverified_source' : 'queued';
@@ -1614,10 +1617,10 @@ app.post('/api/sendpulse-report', async (req, res) => {
     if(guarded&&!await reportStore.beginPdfDelivery(token,subject))
       return res.status(409).json({ok:false,reason:'delivery_in_progress_or_complete'});
 
-    if (phone && !isGoogleValidation(report.attribution)) {
+    if (phone && !geoTest && !isGoogleValidation(report.attribution)) {
       void dispatchCrmLead({phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
     }
-    if (LEAD_WEBHOOK_URL && phone && !isGoogleValidation(report.attribution) && await reportStore.claimLeadNotification(token)) {
+    if (LEAD_WEBHOOK_URL && phone && !geoTest && !isGoogleValidation(report.attribution) && await reportStore.claimLeadNotification(token)) {
       fetch(LEAD_WEBHOOK_URL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1631,7 +1634,7 @@ app.post('/api/sendpulse-report', async (req, res) => {
       });
     }
 
-    if(geoEnabled()&&guarded&&subject){await geoStore.open(token,subject,report);await geoStore.setContact(token,subject,phone);}
+    if(geoEnabled()&&guarded&&subject){await geoStore.open(token,subject,report);await geoStore.setContact(token,subject,phone,geoTest);}
     const insight=buildReportInsights(report);
     const reportUrl=`${baseUrl}/report/${token}`;
     const metrics=basicMetrics(report);

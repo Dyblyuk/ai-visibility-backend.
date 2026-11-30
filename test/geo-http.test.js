@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import pg from 'pg';import {PGlite} from '@electric-sql/pglite';
 const db=new PGlite();pg.Pool=class{query(s,v){return db.query(s,v)}end(){return db.close()}};
-Object.assign(process.env,{REPORT_DATABASE_URL:'postgresql://synthetic-geo-fixture',SENDPULSE_TRACKING_SECRET:'synthetic-secret-for-geo-http',GEO_FUNNEL_ENABLED:'true',GEO_CRM_CONTEXT_WEBHOOK:'',CRM_LEAD_WEBHOOK_URL:'',LEAD_WEBHOOK_URL:'',TELEGRAM_BOT_TOKEN:'',RENDER_EXTERNAL_URL:'https://reports.example.test'});
+Object.assign(process.env,{REPORT_DATABASE_URL:'postgresql://synthetic-geo-fixture',SENDPULSE_TRACKING_SECRET:'synthetic-secret-for-geo-http',GEO_FUNNEL_ENABLED:'true',GEO_TEST_TELEGRAM_IDS:'990001',GEO_CRM_CONTEXT_WEBHOOK:'',CRM_LEAD_WEBHOOK_URL:'',LEAD_WEBHOOK_URL:'',TELEGRAM_BOT_TOKEN:'',RENDER_EXTERNAL_URL:'https://reports.example.test'});
 const realFetch=globalThis.fetch;globalThis.fetch=(u,o)=>{if(!String(u).startsWith('http://127.0.0.1:'))throw Error('Unexpected external call');return realFetch(u,o)};
 const {app}=await import('../server.js');app.locals.validateBusinessWebsite=async()=>({website:'https://fixture.example',brand:'Fixture'});
 test('GEO HTTP requires the authenticated PDF recipient, persists plan, rejects cross-origin writes and forged subjects',async()=>{
@@ -12,7 +12,8 @@ test('GEO HTTP requires the authenticated PDF recipient, persists plan, rejects 
   assert.equal((await post('/api/geo-funnel',who,false)).status,401);
   assert.equal((await post('/api/geo-funnel',who)).status,404);
   assert.equal((await fetch(base+'/geo/'+token)).status,404);
-  await post('/api/sendpulse-report',{...who,deliveryMode:'once'});
+  const issued=await post('/api/sendpulse-report',{...who,phone:'+380000000001',deliveryMode:'once'});assert.equal(issued.data.conversionStatus,'test_ignored');
+  assert.equal((await db.query('SELECT state FROM geo_funnel_sessions WHERE token=$1',[token])).rows[0].state.isTest,true);
   await post('/api/sendpulse-report/receipt',{...who,operation:'complete'});
   const opened=await post('/api/geo-funnel',who);assert.equal(opened.status,200);assert.equal(opened.data.geoStep,'service');
   assert.equal((await post('/api/geo-funnel',{...who,chatId:'990002'})).status,404);
