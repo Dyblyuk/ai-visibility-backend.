@@ -1,3 +1,6 @@
+import {GeoStore,basicMetrics,advanceGeo,geoView,createGeoWorker,createGeoCrmWorker} from './geo-funnel.js';
+import {renderGeoPage} from './geo-pages.js';
+import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
 // Top Marketing · AI-Visibility Scanner — backend
 // Реальна перевірка згадки бренду в ChatGPT, Gemini і Perplexity.
@@ -44,6 +47,8 @@ if (conversionOutbox) await conversionOutbox.init();
 const deliverConversions = createConversionWorker({outbox:conversionOutbox});
 if (!reportStore.durable) console.warn('Reports use temporary memory: configure REPORT_DATABASE_URL for persistence');
 
+const geoStore=reportStore.durable?new GeoStore(reportStore.db):null;
+if(geoStore)await geoStore.init();
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
@@ -1491,6 +1496,59 @@ function pdfRecipient(req,res) {
   if(!reportStore.durable) { res.status(503).json({ok:false}); return null; }
   return createHmac('sha256',secret).update('telegram-pdf:'+chatId).digest('hex');
 }
+// The native SendPulse panel and the Telegram in-app page share one state.
+const geoEnabled=()=>process.env.GEO_FUNNEL_ENABLED==='true'&&Boolean(geoStore);
+const geoBase=req=>process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`;
+const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
+const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
+ plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
+ scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
+async function geoResult(req,token,session,report){return geoView(session,report,await geoStore.job(token),geoBase(req),token);}
+app.use('/geo-assets',express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'assets','geo'),{maxAge:'1d',immutable:false}));
+app.post('/api/geo-funnel',async(req,res)=>{
+ if(!geoEnabled())return res.status(503).json({ok:false,reason:'geo_not_enabled'});
+ const subject=pdfRecipient(req,res);if(!subject)return;
+ try{
+  const {token,choice='open',answer,revision}=req.body;
+  if(choice==='open'&&req.body.completeReceipt===true)await reportStore.completePdfDelivery(token,subject);
+  if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
+  const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
+  const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision});
+  if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone);
+  res.json({...await geoResult(req,token,session,report),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
+  void geoCrmWorker().catch(()=>{});
+  void geoWorker().catch(()=>console.warn('GEO worker unavailable'));
+ }catch(error){console.warn('GEO transition failed:',error.message);res.status(503).json({ok:false});}
+});
+const geoHeaders={'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+// A private report URL is already a bearer capability. Only the authenticated
+// SendPulse flow can create its session; arbitrary report tokens cannot scan.
+async function pageSession(req,res){
+ res.set(geoHeaders);
+ if(!geoEnabled()||!validReportToken(req.params.token)) {res.sendStatus(404);return null;}
+ const {rows}=await reportStore.db.query('SELECT state,revision FROM geo_funnel_sessions WHERE token=$1',[req.params.token]);
+ const report=await reportStore.get(req.params.token);
+ if(!rows[0]||!report){res.status(404).type('text').send('Почніть із персонального посилання у Telegram-боті.');return null;}
+ return {session:rows[0],report,job:await geoStore.job(req.params.token)};
+}
+app.get(['/geo/:token','/geo/:token/audit','/geo/:token/plan'],async(req,res)=>{
+ try{const data=await pageSession(req,res);if(!data)return;
+  res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  const view=await geoResult(req,req.params.token,data.session,data.report);
+  res.type('html').send(renderGeoPage({token:req.params.token,...data,view,tab:req.path.endsWith('/audit')?'audit':req.path.endsWith('/plan')?'plan':'home'}));
+ }catch{res.status(503).type('text').send('Результат тимчасово недоступний. Спробуйте ще раз.');}
+});
+app.post('/geo/:token/action',async(req,res)=>{
+ // Prevent cross-site browser submissions; bot requests use the secret route.
+ const origin=req.get('origin');if(origin&&origin!==new URL(geoBase(req)).origin)return res.sendStatus(403);
+ if(!req.is('application/json'))return res.sendStatus(415);
+ try{const data=await pageSession(req,res);if(!data)return;
+  const {rows}=await reportStore.db.query('SELECT subject FROM geo_funnel_sessions WHERE token=$1',[req.params.token]);
+  const session=await advanceGeo({store:geoStore,token:req.params.token,subject:rows[0].subject,report:data.report,choice:req.body.choice,answer:req.body.answer,revision:req.body.revision});
+  res.json(await geoResult(req,req.params.token,session,data.report));void geoCrmWorker().catch(()=>{});
+  void geoWorker().catch(()=>{});
+ }catch{res.status(503).json({ok:false});}
+});
 app.post('/api/sendpulse-report/receipt',async(req,res)=>{
   const subject=pdfRecipient(req,res);
   if(!subject)return;
@@ -1573,11 +1631,13 @@ app.post('/api/sendpulse-report', async (req, res) => {
       });
     }
 
+    if(geoEnabled()&&guarded&&subject){await geoStore.open(token,subject,report);await geoStore.setContact(token,subject,phone);}
     const insight=buildReportInsights(report);
     const reportUrl=`${baseUrl}/report/${token}`;
-    const reportSummary=`Ваш звіт для «${String(report.brand).slice(0,100)}» готовий.\n\nЗнання бренду: ${insight.recognitionScore ?? '—'}/100\nРекомендації: ${insight.summary.score ?? '—'}/100\nОцінено ${insight.checkedAnswers}/${insight.expectedAnswers} відповідей.\n\n${insight.topFinding}\n\nУ PDF - усі запити, конкуренти й пріоритетні дії.`;
+    const metrics=basicMetrics(report);
+    const reportSummary=`Ваш звіт для «${String(report.brand).slice(0,100)}» готовий.\n\nЗнання бренду: ${insight.recognitionScore ?? '—'}/100\nРекомендації: ${metrics.recommendationPercent ?? '—'}% (${metrics.recommendedAnswers}/${metrics.checkedAnswers})\nСценарії з рекомендацією: ${metrics.recommendedScenarios}/${metrics.totalScenarios}\nПовнота відповідей: ${metrics.coveragePercent}%\nОцінено ${insight.checkedAnswers}/${insight.expectedAnswers} відповідей.\n\n${insight.topFinding}\n\nУ PDF - усі запити, конкуренти й пріоритетні дії.`;
     const reportGuide=insight.actions.map((action,i)=>`${i+1}. ${action.title}\n${action.action}`).join('\n\n');
-    res.json({ ok: true, score: report.score, brand: report.brand, tier, pdfUrl, reportUrl, reportSummary, reportGuide, queryCount:insight.checkedQueries, expectedQueryCount:insight.expectedQueries, checkedAnswers:insight.checkedAnswers, expectedAnswers:insight.expectedAnswers, topFinding:insight.topFinding, topCompetitor:insight.topCompetitor, priorityAction:insight.priorityAction, insightConfidence:insight.confidence, conversionStatus, recognitionScore:report.recognitionScore ?? report.score, recognitionStatus:assessmentStatus(report.recognitionScore ?? report.score).label,recommendationStatus:assessmentStatus(report.recommendationScore ?? report.recommendations?.score,'recommendation').label,recommendationScore:report.recommendationScore ?? report.recommendations?.score ?? null, recommendations:report.recommendations || null });
+    res.json({ ok: true, basicMetrics:metrics, geoPageUrl:geoEnabled()?`${baseUrl}/geo/${token}`:null, score: report.score, brand: report.brand, tier, pdfUrl, reportUrl, reportSummary, reportGuide, queryCount:insight.checkedQueries, expectedQueryCount:insight.expectedQueries, checkedAnswers:insight.checkedAnswers, expectedAnswers:insight.expectedAnswers, topFinding:insight.topFinding, topCompetitor:insight.topCompetitor, priorityAction:insight.priorityAction, insightConfidence:insight.confidence, conversionStatus, recognitionScore:report.recognitionScore ?? report.score, recognitionStatus:assessmentStatus(report.recognitionScore ?? report.score).label,recommendationStatus:assessmentStatus(report.recommendationScore ?? report.recommendations?.score,'recommendation').label,recommendationScore:report.recommendationScore ?? report.recommendations?.score ?? null, recommendations:report.recommendations || null });
   } catch (err) {
     console.error('Помилка /api/sendpulse-report:', err);
     res.status(500).json({ ok: false, error: 'Внутрішня помилка сервера' });
@@ -1600,9 +1660,10 @@ app.get('/api/health', (req, res) => {
     queryPlannerVersion: 5,
     recommendationPromptVersion: 4, knowledgeVersion: 7,
     performanceVersion:3,
-    reportLayoutVersion:9,discoveryQueryCount:DISCOVERY_QUERY_COUNT,
+    reportLayoutVersion:10,discoveryQueryCount:DISCOVERY_QUERY_COUNT,
     models:{chatgpt:OPENAI_MODEL,gemini:GEMINI_MODEL,perplexity:"sonar",claude:CLAUDE_MODEL,analysis:ANALYSIS_MODEL},
     deadlinesMs:{provider:PROVIDER_TIMEOUT_MS,analysis:ANALYSIS_TIMEOUT_MS,queryPlan:PLAN_TIMEOUT_MS},
+    geoFunnel:{version:1,enabled:geoEnabled(),durable:Boolean(geoStore),otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
     reportStorage: { kind: reportStore.kind, durable: reportStore.durable },
     adConversions: trackingStatus(process.env, reportStore.durable),
     keys: {
@@ -1625,5 +1686,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     timer.unref();
     void deliverConversions().catch(() => console.warn('Conversion worker unavailable'));
   }
+  if(geoWorker){const timer=setInterval(()=>{void geoWorker().catch(()=>{});void geoCrmWorker().catch(()=>{});},30000);timer.unref();}
   app.listen(PORT, () => console.log(`AI-Visibility backend running on http://localhost:${PORT}`));
 }

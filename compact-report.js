@@ -1,3 +1,4 @@
+import {basicMetrics} from './geo-funnel.js';
 import PDFDocument from 'pdfkit';
 import path from 'node:path';
 import {ENGINE_LABELS} from './recommendation-analysis.js';
@@ -56,6 +57,7 @@ export function buildCompactReport(data) {
    const icon=(kind,x,y,size,color)=>drawReportIcon(doc,kind,x,y,size,color);
    const rule=y=>doc.moveTo(40,y).lineTo(40+W,y).lineWidth(.5).stroke('#C7C7BC');
    const page=(number,label)=>{if(number>1)doc.addPage();doc.rect(0,0,doc.page.width,doc.page.height).fill(BG);text('TOP MARKETING',40,27,240,{size:12,style:'Head'});text(`AI VISIBILITY / ${data.isDemo?'ДЕМО / ':''}${label}`,290,31,W-250,{size:8,color:DIM});doc.rect(40,55,34,4).fill(ORANGE);};
+   const metrics=basicMetrics(data);
    const report=buildReportInsights(data),zones=data.zoneOfInvisibility||[],detail=data.isDemo?undefined:data.reportUrl;
    const detailLink=(id)=>detail?`${detail}#${id}`:undefined;
    const evidence=(refs,x,y,w)=>text(refs.map(ref=>ref.startsWith('knowledge-')?`Знання: ${ENGINE_LABELS[ref.slice(10)]}`:ref.replace(/^query-(\d+)-(.*)$/,(m,n,key)=>`Q${n} ${ENGINE_LABELS[key]}`)).join(' · '),x,y,w,{size:7.5,color:DIM,maxLines:2,link:refs[0]?detailLink(refs[0]):detail});
@@ -65,7 +67,7 @@ export function buildCompactReport(data) {
    text(`${new Date(data.ts||Date.now()).toLocaleDateString('uk-UA',{timeZone:'Europe/Kyiv'})} · ${shorten(data.niche||data.website||'Аналіз знання й рекомендацій',150)}`,40,143,W,{size:9,maxLines:2,color:DIM});
    const half=(W-14)/2;
    const knowledgeCount=report.knowledge.filter(e=>e.score!==null).length;
-   [{title:'ЗНАННЯ БРЕНДУ',kind:'brand',score:report.recognitionScore,checked:knowledgeCount,expected:4,detail:`Оцінено ${knowledgeCount}/4 систем`},{title:'РЕКОМЕНДАЦІЇ',kind:'recommend',score:report.summary.score,checked:report.checkedAnswers,expected:report.expectedAnswers,detail:`${report.summary.totalRecommended}/${report.checkedAnswers} оцінених відповідей`}].forEach((item,i)=>{
+   [{title:'ЗНАННЯ БРЕНДУ',kind:'brand',score:report.recognitionScore,checked:knowledgeCount,expected:4,detail:`Оцінено ${knowledgeCount}/4 систем`},{title:'РЕКОМЕНДАЦІЇ',kind:'recommend',score:report.summary.score,checked:report.checkedAnswers,expected:report.expectedAnswers,detail:`${metrics.recommendationPercent??'—'}% · ${report.summary.totalRecommended}/${report.checkedAnswers} відповідей`}].forEach((item,i)=>{
     const x=40+i*(half+14),signal=scoreSignal(item.score,item),accent=i?signal.light:signal.color;
     panel(x,185,half,136,i===1);const color=i?WHITE:INK;
     doc.roundedRect(x+14,185,half-28,3,1).fill(accent);
@@ -80,7 +82,8 @@ export function buildCompactReport(data) {
    const coverage=report.missingAnswers?REPORT_SIGNALS.attention:REPORT_SIGNALS.good;
    icon(report.missingAnswers?'attention':'good',40,335,16,coverage.color);
    text(`Перевірено ${report.checkedQueries}/${report.expectedQueries} сценаріїв · оцінено ${report.checkedAnswers}/${report.expectedAnswers} відповідей`,64,336,W-24,{size:8.8,style:'Bold',color:report.missingAnswers?coverage.color:INK});
-   text('Кольори оцінок: 0-39 - низько; 40-74 - увага; 75-100 - сильно. Внутрішні орієнтири, не ринковий стандарт.',40,363,W,{size:7.1,color:DIM,maxLines:2,lineHeight:10});
+   text(`Рекомендують у ${metrics.recommendedScenarios}/${metrics.totalScenarios} сценаріїв · повнота відповідей ${metrics.coveragePercent}%`,40,354,W,{size:8.2,color:DIM});
+   text('Кольори оцінок: 0-39 - низько; 40-74 - увага; 75-100 - сильно. Внутрішні орієнтири, не ринковий стандарт.',40,376,W,{size:7.1,color:DIM,maxLines:2,lineHeight:10});
    text('ЩО AI ЗНАЄ ПРО КОМПАНІЮ',40,393,W,{size:12,style:'Head'});
    report.knowledge.forEach((item,i)=>{
     const y=420+i*52,signal=scoreSignal(item.score);panel(40,y,W,47);
@@ -116,7 +119,7 @@ export function buildCompactReport(data) {
     });
    });
    if(!zones.length)text('Запити не сформовано. Уточніть профіль бізнесу й повторіть перевірку.',40,185,W,{size:12,maxLines:3});
-   icon('compare',40,514,23,ORANGE);text('КОГО ЩЕ РЕКОМЕНДУЮТЬ',73,518,W-33,{size:12,style:'Head'});
+   icon('compare',40,514,23,ORANGE);text('КОГО РЕКОМЕНДУЮТЬ ЗАМІСТЬ ВАС',73,518,W-33,{size:11,style:'Head'});
    report.competitors.slice(0,2).forEach((company,i)=>{
     const y=550+i*80;panel(40,y,W,74);icon('compare',52,y+7,16,ORANGE);text(shorten(company.name,80),78,y+6,W-175,{size:11,style:'Bold',maxLines:1});
     text(`${company.occurrences.length}/${report.checkedAnswers}`,W-25,y+7,60,{size:13,style:'Bold',color:INK});

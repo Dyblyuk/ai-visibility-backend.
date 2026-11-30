@@ -38,7 +38,7 @@ test('discovery -> stored report -> SendPulse summary/PDF preserves per-AI evide
   const saved=await post('/api/save-report',{brand:'Acme',website:'acme.ua',niche:'SEO, Київ',score:5,engines:[{label:'ChatGPT',verdict:'know'}],zoneOfInvisibility:[zone],queryPlan:plan});
   const report=await post('/api/sendpulse-report',{token:saved.token});
   assert.equal(report.score,100);assert.equal(report.recommendations.byEngine.claude.websiteScore,100);
-  assert.match(report.reportSummary,/Рекомендації: 100\/100/);assert.match(report.reportSummary,/Знання бренду: 100\/100/);assert.equal(report.recommendationScore,100);assert.ok(!report.reportSummary.includes('ChatGPT: 100'));assert.ok(report.reportSummary.length<1024);
+  assert.match(report.reportSummary,/Рекомендації: 100% \(4\/4\)/);assert.match(report.reportSummary,/Знання бренду: 100\/100/);assert.equal(report.recommendationScore,100);assert.ok(!report.reportSummary.includes('ChatGPT: 100'));assert.ok(report.reportSummary.length<1024);
   const pdf=await realFetch(base+new URL(report.pdfUrl).pathname);assert.equal(pdf.status,200);
   assert.equal(pdf.headers.get('x-robots-tag'),'noindex, nofollow, noarchive');
   assert.equal(pdf.headers.get('cache-control'),'private, no-store');
