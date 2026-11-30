@@ -17,7 +17,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {buildCompactReport} from './compact-report.js';
 import {buildReportInsights} from './report-insights.js';
@@ -1479,10 +1479,37 @@ app.post('/api/telegram-broadcast', uploadMedia.single('file'), async (req, res)
 // Відповідь:
 // { "ok": true, "score": 62, "brand": "...", "tier": "На радарах", "pdfUrl": "https://.../reports/xxx.pdf" }
 // Підставте ці поля як змінні у наступні кроки потоку (текст балу + "Send file by URL").
+function pdfRecipient(req,res) {
+  const secret=process.env.SENDPULSE_TRACKING_SECRET;
+  if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),secret)) {
+    res.status(401).json({ok:false}); return null;
+  }
+  const {token,chatId}=req.body||{};
+  if(!validReportToken(token)||!/^\d{4,20}$/.test(String(chatId||''))) {
+    res.status(422).json({ok:false}); return null;
+  }
+  if(!reportStore.durable) { res.status(503).json({ok:false}); return null; }
+  return createHmac('sha256',secret).update('telegram-pdf:'+chatId).digest('hex');
+}
+app.post('/api/sendpulse-report/receipt',async(req,res)=>{
+  const subject=pdfRecipient(req,res);
+  if(!subject)return;
+  try {
+    const {token,operation}=req.body;
+    if(!['complete','reopen'].includes(operation))return res.status(422).json({ok:false});
+    const found=operation==='complete'?await reportStore.completePdfDelivery(token,subject):await reportStore.wasPdfDelivered(token,subject);
+    if(!found)return res.status(404).json({ok:false});
+    const base=process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`;
+    return res.json({ok:true,pdfUrl:`${base}/reports/${token}.pdf`,reportUrl:`${base}/report/${token}`});
+  } catch {return res.status(503).json({ok:false});}
+});
 app.post('/api/sendpulse-report', async (req, res) => {
   try {
     const { token, phone, chatId } = req.body || {};
     if (!validReportToken(token)) return res.status(400).json({ ok: false, error: 'Коректний код звіту обов’язковий' });
+    const guarded=req.body.deliveryMode==='once';
+    const subject=guarded?pdfRecipient(req,res):null;
+    if(guarded&&!subject)return;
 
     const report = await reportStore.get(token);
     if (!report) {
@@ -1526,6 +1553,8 @@ app.post('/api/sendpulse-report', async (req, res) => {
     else tier = 'Лідер сигналу';
 
     // Generated PDFs and reports remain available for later requests.
+    if(guarded&&!await reportStore.beginPdfDelivery(token,subject))
+      return res.status(409).json({ok:false,reason:'delivery_in_progress_or_complete'});
 
     if (phone && !isGoogleValidation(report.attribution)) {
       void dispatchCrmLead({phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
@@ -1598,4 +1627,3 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   }
   app.listen(PORT, () => console.log(`AI-Visibility backend running on http://localhost:${PORT}`));
 }
-

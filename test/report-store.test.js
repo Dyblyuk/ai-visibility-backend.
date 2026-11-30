@@ -46,3 +46,22 @@ test('unconfigured store explicitly reports non-durable mode', async () => {
   assert.equal(store.durable, false);
   assert.equal(store.kind, 'memory');
 });
+
+test('only one simultaneous start can send a PDF and an interrupted attempt can recover', async () => {
+  const store=await openStore();
+  const token='synthetic-pdf-delivery-123';
+  try {
+    await store.set(token,{brand:'Fixture'});
+    assert.deepEqual((await Promise.all([1,2].map(()=>store.beginPdfDelivery(token,'chat-a')))).sort(),[false,true]);
+    assert.equal(await store.wasPdfDelivered(token,'chat-a'),false);
+    assert.equal(await store.completePdfDelivery(token,'chat-b'),false);
+    await store.db.query("UPDATE ai_visibility_pdf_deliveries SET started_at=NOW()-INTERVAL '6 minutes' WHERE report_token=$1",[token]);
+    assert.equal(await store.beginPdfDelivery(token,'chat-b'),false);
+    assert.equal(await store.beginPdfDelivery(token,'chat-a'),true);
+    assert.equal(await store.completePdfDelivery(token,'chat-a'),true);
+    assert.equal(await store.completePdfDelivery(token,'chat-a'),true);
+    assert.equal(await store.wasPdfDelivered(token,'chat-a'),true);
+    assert.equal(await store.wasPdfDelivered(token,'chat-b'),false);
+    assert.equal(await store.beginPdfDelivery(token,'chat-a'),false);
+  } finally { await store.close(); }
+});

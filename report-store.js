@@ -15,6 +15,11 @@ export class PostgresReportStore {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       lead_notified_at TIMESTAMPTZ
     )`);
+    await this.db.query(`CREATE TABLE IF NOT EXISTS ai_visibility_pdf_deliveries (
+      report_token TEXT NOT NULL REFERENCES ai_visibility_reports(token) ON DELETE CASCADE,
+      subject TEXT NOT NULL, started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), delivered_at TIMESTAMPTZ,
+      PRIMARY KEY(report_token)
+    )`);
   }
   async set(token, report) {
     await this.db.query('INSERT INTO ai_visibility_reports (token, report) VALUES ($1, $2::jsonb)', [token, JSON.stringify(report)]);
@@ -40,6 +45,23 @@ export class PostgresReportStore {
   }
   async releaseLeadNotification(token) {
     await this.db.query('UPDATE ai_visibility_reports SET lead_notified_at = NULL WHERE token = $1', [token]);
+  }
+  async beginPdfDelivery(token, subject) {
+    const {rows}=await this.db.query(`INSERT INTO ai_visibility_pdf_deliveries AS d (report_token,subject)
+      VALUES ($1,$2) ON CONFLICT (report_token) DO UPDATE SET started_at=NOW()
+      WHERE d.subject=EXCLUDED.subject AND d.delivered_at IS NULL AND d.started_at < NOW()-INTERVAL '5 minutes'
+      RETURNING report_token`,[token,subject]);
+    return rows.length===1;
+  }
+  async completePdfDelivery(token, subject) {
+    const {rows}=await this.db.query(`UPDATE ai_visibility_pdf_deliveries SET delivered_at=COALESCE(delivered_at,NOW())
+      WHERE report_token=$1 AND subject=$2 RETURNING report_token`,[token,subject]);
+    return rows.length===1;
+  }
+  async wasPdfDelivered(token, subject) {
+    const {rows}=await this.db.query(`SELECT 1 FROM ai_visibility_pdf_deliveries
+      WHERE report_token=$1 AND subject=$2 AND delivered_at IS NOT NULL`,[token,subject]);
+    return rows.length===1;
   }
   async close() { await this.db.end(); }
 }
