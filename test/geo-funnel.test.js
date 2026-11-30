@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {GeoStore,advanceGeo,createGeoWorker,basicMetrics,parseGeoQueries} from '../geo-funnel.js';
+import {GeoStore,advanceGeo,createGeoWorker,createGeoNotifier,geoView,basicMetrics,parseGeoQueries} from '../geo-funnel.js';
 import {PostgresReportStore} from '../report-store.js';
 import {renderGeoPage} from '../geo-pages.js';
 import {createOtterlyContext} from '../otterly-context.js';
@@ -52,16 +52,44 @@ test('CRM card creation delay is retried without a duplicate note or lost reques
  }finally{await db.close();}
 });
 
-test('old native bot buttons cannot start another paid scan or submit a consultation request',async()=>{
+test('native service selection starts once, stale requests do not advance, and final requests still require confirmation',async()=>{
  const db=new PGlite();try{
   const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();const token='native-confirmation-token';await reports.set(token,report);let session=await store.open(token,'owner',report);
   const advance=async(choice,channel='bot')=>session=await advanceGeo({store,token,subject:'owner',report,choice,revision:session.revision,channel});
-  await advance('1');assert.equal(session.state.stage,'audit_confirm');assert.equal(await store.job(token),null);
-  await advance('1');assert.equal(session.state.stage,'service');assert.equal(await store.job(token),null);
-  await advance('1');await advance('1','web');assert.equal(session.state.stage,'audit');assert.equal((await store.job(token)).status,'queued');
+  await advance('1');assert.equal(session.state.stage,'audit');assert.equal((await store.job(token)).status,'queued');
+  session=await advanceGeo({store,token,subject:'owner',report,choice:'1',revision:0,channel:'bot'});assert.equal(session.state.stage,'audit');assert.equal((await db.query('SELECT count(*) AS count FROM geo_funnel_jobs')).rows[0].count,1);
   await advance('1');await advance('1');await advance('1');await advance('1');assert.equal(session.state.stage,'plan');
   await advance('1');assert.equal(session.state.stage,'confirm');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,0);
   await advance('1');assert.equal(session.state.stage,'plan');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,0);
   await advance('1');await advance('1','web');assert.equal(session.state.stage,'consultation');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,1);
+ }finally{await db.close();}
+});
+
+
+test('native custom direction accepts text and launches the same durable scan without a WebApp step',async()=>{
+ const db=new PGlite();try{
+  const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();const token='custom-service-test';await reports.set(token,report);let session=await store.open(token,'owner',report);
+  session=await advanceGeo({store,token,subject:'owner',report,choice:'3',revision:0,channel:'bot'});assert.equal(session.state.stage,'custom');assert.match(geoView(session,report,null,'https://fixture.example',token,'bot').geoCaption,/звичайним повідомленням/);
+  session=await advanceGeo({store,token,subject:'owner',report,choice:'text',answer:'ЛОР: \"друга думка\"',revision:session.revision,channel:'bot'});assert.equal(session.state.stage,'audit');assert.equal(session.state.service,'ЛОР: \"друга думка\"');assert.equal((await store.job(token)).status,'queued');assert.match(geoView(session,report,await store.job(token),'https://fixture.example',token,'bot').geoCaption,/запущено/);
+ }finally{await db.close();}
+});
+
+test('Telegram progress edits one photo into the final result, survives restart and stops on opt-out',async()=>{
+ const db=new PGlite();try{
+  const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();const token='progress-notification-test';await reports.set(token,report);await store.open(token,'owner',report);await store.bindTelegram(token,'owner','990001');await store.enqueue(token,'ЛОР',report);const claimed=await store.claim();await store.progress(claimed.id,'checking',1);
+  await db.query("UPDATE geo_funnel_jobs SET created_at=NOW()-INTERVAL '20 seconds'");let now=Date.now(),calls=[];const send=async(method,payload)=>{calls.push({method,payload});return {ok:true,result:{message_id:234}}};
+  const notifier=createGeoNotifier({store,send,base:'https://fixture.example',clock:()=>now});await Promise.all([notifier(),notifier()]);assert.equal(calls.length,1);assert.equal(calls[0].method,'sendPhoto');assert.match(calls[0].payload.caption,/1\/3/);assert.match(calls[0].payload.caption,/Минуло: 0:2/);
+  await notifier();assert.equal(calls.length,1);
+  await store.finish(claimed.id,'ready',{...claimed.data,report:{...report,queryPlan:{expectedCount:3},zoneOfInvisibility:[zone('one'),zone('two'),zone('three')]}});
+  await db.query("UPDATE geo_funnel_jobs SET notification=notification || jsonb_build_object('attemptedAt',(NOW()-INTERVAL '20 seconds')::text)");now+=20000;
+  const restarted=createGeoNotifier({store:new GeoStore(db),send,base:'https://fixture.example',clock:()=>now});await restarted();assert.equal(calls.length,2);assert.equal(calls[1].method,'editMessageCaption');assert.equal(calls[1].payload.message_id,234);assert.match(calls[1].payload.caption,/готовий/);assert.equal((await store.job(token)).notification.terminal,true);await restarted();assert.equal(calls.length,2);
+  const second='stopped-notification-test';await reports.set(second,report);let session=await store.open(second,'owner',report);await store.bindTelegram(second,'owner','990001');await store.enqueue(second,'ЛОР',report);await advanceGeo({store,token:second,subject:'owner',report,choice:'stop',revision:session.revision});await db.query("UPDATE geo_funnel_jobs SET created_at=NOW()-INTERVAL '20 seconds'");await restarted();assert.equal(calls.length,2);
+ }finally{await db.close();}
+});
+
+test('an ambiguous progress send is never repeated after a restart',async()=>{
+ const db=new PGlite();try{
+  const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();const token='ambiguous-progress-test';await reports.set(token,report);await store.open(token,'owner',report);await store.bindTelegram(token,'owner','990001');await store.enqueue(token,'ЛОР',report);await db.query("UPDATE geo_funnel_jobs SET created_at=NOW()-INTERVAL '20 seconds'");let calls=0;
+  const options={store,base:'https://fixture.example',send:async()=>{calls++;throw Error('timeout')}};await createGeoNotifier(options)();await db.query("UPDATE geo_funnel_jobs SET notification=notification || jsonb_build_object('attemptedAt',(NOW()-INTERVAL '20 seconds')::text)");await createGeoNotifier(options)();assert.equal(calls,1);
  }finally{await db.close();}
 });

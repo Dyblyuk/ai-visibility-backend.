@@ -12,8 +12,8 @@ one Telegram recipient. Repeated starts resume the same state.
 ## Journey
 
 1. Basic PDF and evidence.
-2. Select one confirmed service, or enter another service. Confirm paid scan initiation in the private in-app page; old bot buttons cannot authorize a new scan.
-3. Three unbranded questions to ChatGPT, Claude, Gemini and Perplexity.
+2. Select one service, or tap Other and type its name in the chat. Selection starts one durable scan immediately; no WebApp confirmation is required.
+3. Three unbranded questions to ChatGPT, Claude, Gemini and Perplexity. The bot acknowledges the start, then edits one progress photo with completed-query counts and actual elapsed time. That photo becomes the final result automatically. The in-app page also shows an elapsed timer and progress bar.
 4. Business goal, SEO status, implementation team.
 5. Personalized three-step plan, with evidence and explicit verification limits.
 6. Request a discussion with Vitalii or a GEO proposal; confirm the final request in the private in-app page. No automatic appointment.
@@ -60,4 +60,4 @@ stored reports and the additive database tables remain intact.
 Validation: `npm test`, including real Express HTTP handlers against PGlite,
 authenticated recipient checks, stale revisions, restart persistence, paid-scan
 idempotency, local geography, stop behavior, escaped content, cross-origin writes,
-and ambiguous CRM delivery.
+and ambiguous CRM delivery. Progress notifications use the existing Telegram bot token and preserve the SendPulse webhook. They stop on opt-out, edit a persisted message ID across restarts, and never repeat an ambiguous initial send. No Make polling is added.

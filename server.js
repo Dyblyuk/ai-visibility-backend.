@@ -1,4 +1,4 @@
-import {GeoStore,basicMetrics,advanceGeo,geoView,createGeoWorker,createGeoCrmWorker} from './geo-funnel.js';
+import {GeoStore,basicMetrics,advanceGeo,geoView,createGeoWorker,createGeoCrmWorker,createGeoNotifier} from './geo-funnel.js';
 import {renderGeoPage} from './geo-pages.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
@@ -1133,6 +1133,7 @@ function telegramSend(method, payload) {
   return fetch(`${TELEGRAM_API}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(12000),
     body: JSON.stringify(payload)
   }).then(r => r.json()).catch(err => ({ ok: false, error: String(err) }));
 }
@@ -1502,6 +1503,7 @@ const geoTestContact=chatId=>(process.env.GEO_TEST_TELEGRAM_IDS||'').split(',').
 const geoEnabled=()=>process.env.GEO_FUNNEL_ENABLED==='true'&&Boolean(geoStore);
 const geoBase=req=>process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`;
 const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
+const geoNotifier=geoStore?createGeoNotifier({store:geoStore,send:telegramSend,base:process.env.RENDER_EXTERNAL_URL}):null;
 const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
@@ -1516,6 +1518,7 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
   const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision,channel:'bot'});
+  await geoStore.bindTelegram(token,subject,req.body.chatId);
   if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
   res.json({...await geoResult(req,token,session,report,'bot'),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
   void geoCrmWorker().catch(()=>{});
@@ -1691,5 +1694,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     void deliverConversions().catch(() => console.warn('Conversion worker unavailable'));
   }
   if(geoWorker){const timer=setInterval(()=>{void geoWorker().catch(()=>{});void geoCrmWorker().catch(()=>{});},30000);timer.unref();}
+  if(geoNotifier){const timer=setInterval(()=>{void geoNotifier().catch(()=>{});},5000);timer.unref();}
   app.listen(PORT, () => console.log(`AI-Visibility backend running on http://localhost:${PORT}`));
 }
