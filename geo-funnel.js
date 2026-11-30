@@ -72,22 +72,23 @@ export function makeGeoPlan(report,job,answers){
    {title:'Порівняти аргументи конкурентів',action:i.topCompetitor?`Розібрати цитати про ${i.topCompetitor} та порівняти з власними матеріалами. Вибрати 2–3 підтверджені переваги, які варто пояснити краще.`:'Переглянути повні відповіді й джерела AI. Якщо конкретних конкурентів немає, спочатку доповнити дані.',evidence:i.competitors[0]?`${i.competitors[0].name}: ${i.competitors[0].occurrences.length} рекомендацій у вибірці`:'Конкурентні дані неповні'},
    {title:'Впровадити й повторити вимірювання',action:`${answers.team==='Власна команда'?'Підготувати завдання вашій команді':answers.team==='Є підрядник'?'Узгодити завдання з чинним підрядником':'Оцінити обсяг робіт із командою Top Marketing'}. ${answers.seo==='Ведемо регулярно'?'Поєднати GEO із чинним SEO-планом.':'Спочатку перевірити доступність та індексацію пріоритетної сторінки.'} Після змін повторити ті самі запити; окремо відстежувати переходи й цільові звернення.`,evidence:'Рекомендації AI не гарантують трафік або продажі'}]};
 }
+const buttonLabel=v=>{const text=clean(v).replace(/\s*\([^)]*\)\s*/g,'');return text.length>50?text.slice(0,49)+'…':text;};
 export function geoView(session,report,job,base,token){
  const s=session.state;const m=basicMetrics(report);let text,options,image='service';
- if(s.stopped){text='Поточну GEO-серію зупинено. Ваші звіти залишаються доступними. Повернутися можна за кнопкою нижче.';options=['Повернутися до результатів','Відкрити базовий звіт','Написати в Telegram'];image='report';}
+ if(s.stopped){text='Поточну GEO-серію зупинено. Ваші звіти залишаються доступними. Повернутися можна за кнопкою нижче.';options=['Повернутися до результатів','Залишити серію зупиненою','Попросити допомогу'];image='report';}
  else if(s.stage==='service'){text=`Можемо деталізувати аналіз за однією послугою.\n\n${s.services.length?'Виберіть напрям:':'Напишіть назву послуги відповіддю на це повідомлення.'}\n${s.services.slice(0,2).map((v,i)=>`${i+1}. ${v}`).join('\n')}\n\nУ базовій перевірці: ${m.recommendationPercent??'—'}% рекомендацій (${m.recommendedAnswers}/${m.checkedAnswers}); ${m.recommendedScenarios}/${m.totalScenarios} сценаріїв. Це вибірка відповідей, не відсоток знання бренду всіма користувачами AI.`;options=[s.services[0]||'Ввести послугу',s.services[1]||'Ввести послугу','Інша послуга'];}
- else if(s.stage==='custom'){text='Яку одну послугу або категорію товарів перевірити детальніше? Напишіть її назву відповіддю на це повідомлення.';options=['Повернутись до напрямів','Мій базовий звіт','Написати менеджеру'];}
+ else if(s.stage==='custom'){text='Яку одну послугу або категорію товарів перевірити детальніше? Напишіть її назву відповіддю на це повідомлення.';options=['Повернутись до напрямів','Поки достатньо','Попросити допомогу'];}
  else if(s.stage==='audit'){
   image='audit';
-  if(job?.status==='ready') {const d=basicMetrics(job.data.report);text=`Поглиблений аналіз «${s.service}» готовий.\n\nРекомендують: ${d.recommendationPercent??'—'}% (${d.recommendedAnswers}/${d.checkedAnswers}). Сценарії: ${d.recommendedScenarios}/${d.totalScenarios}.\n${buildReportInsights(job.data.report).topFinding}\n\nДалі — персональний план після трьох коротких відповідей.`; options=['Скласти мій план','Відкрити детальний звіт','Поговорити з Віталієм'];}
-  else if(['failed','interrupted','limit_reached'].includes(job?.status)){text='Поглиблену перевірку не завершено. Неповні дані не означають відсутність рекомендацій. Можемо скласти план за базовим звітом або передати питання менеджеру. Повторна платна перевірка автоматично не запускається.';options=['План за базовим звітом','Відкрити базовий звіт','Написати менеджеру'];}
-  else {text=`Перевіряємо напрям «${s.service}»: три конкретні запити, відповіді чотирьох AI-систем, конкуренти й джерела. Зазвичай це кілька хвилин; фактичний час залежить від відповідей сервісів.\n\nПоки можна уточнити ваші задачі — вони допоможуть скласти план.`;options=['Уточнити мої задачі','Оновити статус','Відкрити базовий звіт'];}
+  if(job?.status==='ready') {const d=basicMetrics(job.data.report);text=`Поглиблений аналіз «${s.service}» готовий.\n\nРекомендують: ${d.recommendationPercent??'—'}% (${d.recommendedAnswers}/${d.checkedAnswers}). Сценарії: ${d.recommendedScenarios}/${d.totalScenarios}.\n${buildReportInsights(job.data.report).topFinding}\n\nДалі — персональний план після трьох коротких відповідей.`; options=['Скласти мій план','Оновити мій результат','Поговорити з Віталієм'];}
+  else if(['failed','interrupted','limit_reached'].includes(job?.status)){text='Поглиблену перевірку не завершено. Неповні дані не означають відсутність рекомендацій. Можемо скласти план за базовим звітом або передати питання менеджеру. Повторна платна перевірка автоматично не запускається.';options=['План за базовим звітом','Оновити мій стан','Попросити допомогу'];}
+  else {text=`Перевіряємо напрям «${s.service}»: три конкретні запити, відповіді чотирьох AI-систем, конкуренти й джерела. Зазвичай це кілька хвилин; фактичний час залежить від відповідей сервісів.\n\nПоки можна уточнити ваші задачі — вони допоможуть скласти план.`;options=['Уточнити мої задачі','Оновити статус','Поки достатньо'];}
  } else if(questions[s.stage]){text=questions[s.stage].text;options=questions[s.stage].options;image='plan';}
  else if(s.stage==='plan'){image='plan';const p=makeGeoPlan(report,job,s.answers);text=`${p.title}\n\n${p.steps.map((a,i)=>`${i+1}. ${a.title}`).join('\n')}\n\nПлан враховує: ${Object.values(s.answers).join(' · ')}.\nПовні кроки й підстава кожної рекомендації — за посиланням. Як зручніше продовжити?`;options=['Розібрати з Віталієм','Підготувати GEO-пропозицію','Поки достатньо'];}
- else {image='consultation';text=s.stage==='consultation'?'Запит на розбір із Віталієм збережено. Команда уточнить зручний час; це ще не бронювання зустрічі. Ваші відповіді вже додані до запиту.':'Запит на GEO-пропозицію збережено. Команда уточнить обсяг робіт і підготує пропозицію за вибраною послугою. Автоматичної оцінки вартості тут немає.';options=['Мій план і звіти','Написати в Telegram','Поки достатньо'];}
+ else {image='consultation';text=s.stage==='consultation'?'Запит на розбір із Віталієм збережено. Команда уточнить зручний час; це ще не бронювання зустрічі. Ваші відповіді вже додані до запиту.':'Запит на GEO-пропозицію збережено. Команда уточнить обсяг робіт і підготує пропозицію за вибраною послугою. Автоматичної оцінки вартості тут немає.';options=['Мій персональний план','Поки достатньо','Змінити варіант звернення'];}
  const page=`${base}/geo/${token}`;
  return {ok:true,geoCaption:(text+'\n\nМій звіт і план: '+page).slice(0,1024),geoImageUrl:`${base}/geo-assets/${image}.jpg`,geoStep:s.stage,
-  geoChoice1:options[0].slice(0,55),geoChoice2:options[1].slice(0,55),geoChoice3:options[2].slice(0,55),geoRevision:session.revision,
+  geoChoice1:buttonLabel(options[0]),geoChoice2:buttonLabel(options[1]),geoChoice3:buttonLabel(options[2]),geoRevision:session.revision,
   geoPageUrl:page,geoAuditUrl:`${base}/geo/${token}/audit`,geoPlanUrl:`${base}/geo/${token}/plan`,geoStopped:s.stopped?'yes':'no',
   geoJobStatus:job?.status||'none',basicMetrics:m};
 }
@@ -97,24 +98,24 @@ export async function advanceGeo({store,token,subject,report,choice,answer,revis
  if(Number(revision)!==session.revision)return session;
  const s=structuredClone(session.state),n=Number(choice),text=clean(answer).slice(0,160);
  if(choice==='stop'||choice==='0'){s.stopped=true;s.paused=true;}
- else if(s.stopped){if(n===1){s.stopped=false;s.paused=false;}else return session;}
+ else if(s.stopped){if(n===1){s.stopped=false;s.paused=false;}else if(n===3){s.stopped=false;s.paused=true;s.stage='consultation';}else return session;}
  else if(s.stage==='service'){
   const service=choice==='text'?text:s.services[n-1];
   if(n===3||!service){s.stage='custom';}
   else {s.service=service;s.stage='audit';}
  } else if(s.stage==='custom'){
   if(choice==='text'&&text.length>=3){s.service=text;s.stage='audit';}
-  else if(n===1)s.stage='service';
+  else if(n===1)s.stage='service';else if(n===2){s.stopped=true;s.paused=true;}else if(n===3){s.stage='consultation';s.paused=true;}
  } else if(s.stage==='audit'){
   const job=await store.job(token);
   if(n===1)s.stage='goal';
-  else if(n===3&&job?.status==='ready')s.stage='consultation';
+  else if(n===3){if(['ready','failed','interrupted','limit_reached'].includes(job?.status)){s.stage='consultation';s.paused=true;}else{s.stopped=true;s.paused=true;}}
  } else if(questions[s.stage]){
   const q=questions[s.stage],value=choice==='text'?text:q.options[n-1];
   if(value){s.answers[s.stage]=value;s.stage=q.next;}
  } else if(s.stage==='plan'){
-  if(n===1)s.stage='consultation';else if(n===2)s.stage='proposal';else if(n===3){s.stopped=true;s.paused=true;}
- }else if(n===1)s.stage='plan';else if(n===3){s.stopped=true;s.paused=true;}
+  if(n===1){s.stage='consultation';s.paused=true;}else if(n===2){s.stage='proposal';s.paused=true;}else if(n===3){s.stopped=true;s.paused=true;}
+ }else if(n===1){s.stage='plan';s.paused=false;}else if(n===2){s.stopped=true;s.paused=true;}else if(n===3){s.stage='plan';s.paused=false;}
  const saved=await store.save(token,subject,session.revision,s);if(!saved)return store.get(token,subject);
  if(s.service&&!s.stopped)await store.enqueue(token,s.service,report);
  const requestKind=['consultation','proposal'].includes(s.stage)&&session.state.stage!==s.stage?s.stage:s.stage==='audit'&&session.state.stage!=='audit'?'context-service':s.stage==='plan'&&session.state.stage!=='plan'?'context-plan':null;
