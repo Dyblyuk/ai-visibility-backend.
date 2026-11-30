@@ -80,6 +80,7 @@ test('Telegram progress edits one photo into the final result, survives restart 
   await db.query("UPDATE geo_funnel_jobs SET created_at=NOW()-INTERVAL '20 seconds'");let now=Date.now(),calls=[];const send=async(method,payload)=>{calls.push({method,payload});return {ok:true,result:{message_id:234}}};
   const notifier=createGeoNotifier({store,send,base:'https://fixture.example',clock:()=>now});await Promise.all([notifier(),notifier()]);assert.equal(calls.length,1);assert.equal(calls[0].method,'sendPhoto');assert.match(calls[0].payload.caption,/1\/3/);assert.match(calls[0].payload.caption,/Минуло: 0:2/);
   await notifier();assert.equal(calls.length,1);
+  await db.query("UPDATE geo_funnel_sessions SET state=state || '{\"paused\":true}'::jsonb WHERE token=$1",[token]);
   await store.finish(claimed.id,'ready',{...claimed.data,report:{...report,queryPlan:{expectedCount:3},zoneOfInvisibility:[zone('one'),zone('two'),zone('three')]}});
   await db.query("UPDATE geo_funnel_jobs SET notification=notification || jsonb_build_object('attemptedAt',(NOW()-INTERVAL '20 seconds')::text)");now+=20000;
   const restarted=createGeoNotifier({store:new GeoStore(db),send,base:'https://fixture.example',clock:()=>now});await restarted();assert.equal(calls.length,2);assert.equal(calls[1].method,'editMessageCaption');assert.equal(calls[1].payload.message_id,234);assert.match(calls[1].payload.caption,/готовий/);assert.equal((await store.job(token)).notification.terminal,true);await restarted();assert.equal(calls.length,2);
