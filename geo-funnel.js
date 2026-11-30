@@ -25,6 +25,8 @@ export class GeoStore {
    id TEXT PRIMARY KEY,report_token TEXT NOT NULL REFERENCES ai_visibility_reports(token),
    kind TEXT NOT NULL,payload JSONB NOT NULL,status TEXT NOT NULL DEFAULT 'pending',
    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),delivered_at TIMESTAMPTZ)`);
+  await this.db.query(`ALTER TABLE geo_funnel_requests ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0`);
+  await this.db.query(`ALTER TABLE geo_funnel_requests ADD COLUMN IF NOT EXISTS retry_at TIMESTAMPTZ`);
  }
  async open(token,subject,report){
   const services=[...new Set((report.queryPlan?.services||[]).map(clean).filter(Boolean))].slice(0,8);
@@ -37,7 +39,7 @@ export class GeoStore {
  async job(token){const {rows}=await this.db.query('SELECT id,status,data,created_at FROM geo_funnel_jobs WHERE report_token=$1',[token]);return rows[0]||null;}
  async enqueue(token,service,report){
   const old=await this.job(token);if(old)return old;
-  const budget=await this.db.query(`INSERT INTO geo_funnel_daily_budget(day,used) VALUES (CURRENT_DATE,1) ON CONFLICT(day) DO UPDATE SET used=geo_funnel_daily_budget.used+1 WHERE geo_funnel_daily_budget.used<$1 RETURNING used`,[Math.max(1,Math.min(100,Number(process.env.GEO_MAX_AUDITS_PER_DAY)||10))]);
+  const budget=await this.db.query(`INSERT INTO geo_funnel_daily_budget(day,used) VALUES ((NOW() AT TIME ZONE 'Europe/Kyiv')::date,1) ON CONFLICT(day) DO UPDATE SET used=geo_funnel_daily_budget.used+1 WHERE geo_funnel_daily_budget.used<$1 RETURNING used`,[Math.max(1,Math.min(100,Number(process.env.GEO_MAX_AUDITS_PER_DAY)||10))]);
   const allowed=budget.rows.length===1;
   const id=hash(token+'\0'+service).slice(0,40);
   await this.db.query(`INSERT INTO geo_funnel_jobs(id,report_token,data,status) VALUES ($1,$2,$3::jsonb,$4) ON CONFLICT (report_token) DO NOTHING`,[id,token,JSON.stringify({service,brand:report.brand,website:report.website,niche:report.niche,requestedAt:new Date().toISOString()}),allowed?'queued':'limit_reached']);
@@ -51,8 +53,9 @@ export class GeoStore {
  async finish(id,status,data){await this.db.query(`UPDATE geo_funnel_jobs SET status=$2,data=$3::jsonb,lease_until=NULL,updated_at=NOW() WHERE id=$1 AND status='running'`,[id,status,JSON.stringify(data)]);}
  async request(token,kind,payload){const id=hash(token+'\0'+kind);await this.db.query(`INSERT INTO geo_funnel_requests(id,report_token,kind,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,[id,token,kind,JSON.stringify(payload)]);return id;}
  async setContact(token,subject,phone,isTest=false){const digits=String(phone||'').replace(/\D/g,'');if(digits.length<8||digits.length>15)return;await this.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb,updated_at=NOW() WHERE token=$1 AND subject=$2`,[token,subject,JSON.stringify({phone:digits,isTest})]);}
- async pending(){return (await this.db.query(`SELECT * FROM geo_funnel_requests WHERE status='pending' ORDER BY created_at LIMIT 5`)).rows;}
- async claimRequest(id){return (await this.db.query(`UPDATE geo_funnel_requests SET status='sending' WHERE id=$1 AND status='pending' RETURNING id`,[id])).rows.length===1;}
+ async pending(){return (await this.db.query(`SELECT * FROM geo_funnel_requests WHERE status='pending' AND (retry_at IS NULL OR retry_at<=NOW()) ORDER BY created_at LIMIT 5`)).rows;}
+ async claimRequest(id){return (await this.db.query(`UPDATE geo_funnel_requests SET status='sending',attempts=attempts+1 WHERE id=$1 AND status='pending' RETURNING id`,[id])).rows.length===1;}
+ async retryRequest(id){await this.db.query(`UPDATE geo_funnel_requests SET status=CASE WHEN attempts<5 THEN 'pending' ELSE 'needs_review' END,retry_at=NOW()+INTERVAL '1 minute' WHERE id=$1 AND status='sending'`,[id]);}
  async reviewRequest(id){await this.db.query(`UPDATE geo_funnel_requests SET status='needs_review' WHERE id=$1 AND status='sending'`,[id]);}
  async delivered(id){await this.db.query(`UPDATE geo_funnel_requests SET status='delivered',delivered_at=NOW() WHERE id=$1 AND status='sending'`,[id]);}
 }
@@ -73,14 +76,16 @@ export function makeGeoPlan(report,job,answers){
    {title:'Впровадити й повторити вимірювання',action:`${answers.team==='Власна команда'?'Підготувати завдання вашій команді':answers.team==='Є підрядник'?'Узгодити завдання з чинним підрядником':'Оцінити обсяг робіт із командою Top Marketing'}. ${answers.seo==='Ведемо регулярно'?'Поєднати GEO із чинним SEO-планом.':'Спочатку перевірити доступність та індексацію пріоритетної сторінки.'} Після змін повторити ті самі запити; окремо відстежувати переходи й цільові звернення.`,evidence:'Рекомендації AI не гарантують трафік або продажі'}]};
 }
 const buttonLabel=v=>{const text=clean(v).replace(/\s*\([^)]*\)\s*/g,'');return text.length>50?text.slice(0,49)+'…':text;};
-export function geoView(session,report,job,base,token){
+export function geoView(session,report,job,base,token,channel='web'){
  const s=session.state;const m=basicMetrics(report);let text,options,image='service';
  if(s.stopped){text='Поточну GEO-серію зупинено. Ваші звіти залишаються доступними. Повернутися можна за кнопкою нижче.';options=['Повернутися до результатів','Залишити серію зупиненою','Попросити допомогу'];image='report';}
  else if(s.stage==='service'){text=`Можемо деталізувати аналіз за однією послугою.\n\n${s.services.length?'Виберіть напрям:':'Напишіть назву послуги відповіддю на це повідомлення.'}\n${s.services.slice(0,2).map((v,i)=>`${i+1}. ${v}`).join('\n')}\n\nУ базовій перевірці: ${m.recommendationPercent??'—'}% рекомендацій (${m.recommendedAnswers}/${m.checkedAnswers}); ${m.recommendedScenarios}/${m.totalScenarios} сценаріїв. Це вибірка відповідей, не відсоток знання бренду всіма користувачами AI.`;options=[s.services[0]||'Ввести послугу',s.services[1]||'Ввести послугу','Інша послуга'];}
  else if(s.stage==='custom'){text='Яку одну послугу або категорію товарів перевірити детальніше? Напишіть її назву відповіддю на це повідомлення.';options=['Повернутись до напрямів','Поки достатньо','Попросити допомогу'];}
+ else if(s.stage==='audit_confirm'){image='audit';text=`Вибрано напрям «${s.service}». Відкрийте «Мій звіт і план», щоб підтвердити запуск поглибленої перевірки. Там результат з’явиться автоматично після завершення.`;options=channel==='bot'?['Змінити послугу','Поки достатньо','Інша послуга']:['Запустити поглиблений аналіз','Змінити послугу','Поки достатньо'];}
+ else if(s.stage==='confirm'){image='consultation';text=`Підтвердіть ${s.confirmKind==='proposal'?'запит на GEO-пропозицію':'запит на розбір із Віталієм'} у вікні «Мій звіт і план». Час зустрічі команда узгодить окремо.`;options=channel==='bot'?['Повернутися до плану','Поки достатньо','Змінити варіант']:['Підтвердити запит','Повернутися до плану','Поки достатньо'];}
  else if(s.stage==='audit'){
   image='audit';
-  if(job?.status==='ready') {const d=basicMetrics(job.data.report);text=`Поглиблений аналіз «${s.service}» готовий.\n\nРекомендують: ${d.recommendationPercent??'—'}% (${d.recommendedAnswers}/${d.checkedAnswers}). Сценарії: ${d.recommendedScenarios}/${d.totalScenarios}.\n${buildReportInsights(job.data.report).topFinding}\n\nДалі — персональний план після трьох коротких відповідей.`; options=['Скласти мій план','Оновити мій результат','Поговорити з Віталієм'];}
+  if(job?.status==='ready') {const d=basicMetrics(job.data.report);text=`Поглиблений аналіз «${s.service}» ${d.coveragePercent<100?'завершено з неповними даними':'готовий'}.\n\nРекомендують: ${d.recommendationPercent??'—'}% (${d.recommendedAnswers}/${d.checkedAnswers}). Сценарії: ${d.recommendedScenarios}/${d.totalScenarios}.\n${buildReportInsights(job.data.report).topFinding}\n\nДалі — персональний план після трьох коротких відповідей.`; options=['Скласти мій план','Оновити мій результат','Поговорити з Віталієм'];}
   else if(['failed','interrupted','limit_reached'].includes(job?.status)){text='Поглиблену перевірку не завершено. Неповні дані не означають відсутність рекомендацій. Можемо скласти план за базовим звітом або передати питання менеджеру. Повторна платна перевірка автоматично не запускається.';options=['План за базовим звітом','Оновити мій стан','Попросити допомогу'];}
   else {text=`Перевіряємо напрям «${s.service}»: три конкретні запити, відповіді чотирьох AI-систем, конкуренти й джерела. Зазвичай це кілька хвилин; фактичний час залежить від відповідей сервісів.\n\nПоки можна уточнити ваші задачі — вони допоможуть скласти план.`;options=['Уточнити мої задачі','Оновити статус','Поки достатньо'];}
  } else if(questions[s.stage]){text=questions[s.stage].text;options=questions[s.stage].options;image='plan';}
@@ -92,7 +97,7 @@ export function geoView(session,report,job,base,token){
   geoPageUrl:page,geoAuditUrl:`${base}/geo/${token}/audit`,geoPlanUrl:`${base}/geo/${token}/plan`,geoStopped:s.stopped?'yes':'no',
   geoJobStatus:job?.status||'none',basicMetrics:m};
 }
-export async function advanceGeo({store,token,subject,report,choice,answer,revision}){
+export async function advanceGeo({store,token,subject,report,choice,answer,revision,channel='web'}){
  let session=await store.open(token,subject,report);if(!session)throw Error('Recipient mismatch');
  if(choice==='open'||choice==='status')return session;
  if(Number(revision)!==session.revision)return session;
@@ -106,6 +111,10 @@ export async function advanceGeo({store,token,subject,report,choice,answer,revis
  } else if(s.stage==='custom'){
   if(choice==='text'&&text.length>=3){s.service=text;s.stage='audit';}
   else if(n===1)s.stage='service';else if(n===2){s.stopped=true;s.paused=true;}else if(n===3){s.stage='consultation';s.paused=true;}
+ } else if(s.stage==='audit_confirm'){
+  if(channel==='web'&&n===1){s.stage='audit';s.auditConfirmed=true;}else if((channel==='bot'&&n===1)||(channel==='web'&&n===2)){s.stage='service';delete s.service;}else if((channel==='bot'&&n===2)||(channel==='web'&&n===3)){s.stopped=true;s.paused=true;}else if(n===3){s.stage='custom';}
+ } else if(s.stage==='confirm'){
+  if(channel==='web'&&n===1){s.stage=s.confirmKind;delete s.confirmKind;s.paused=true;}else if((channel==='bot'&&n===2)||(channel==='web'&&n===3)){s.stopped=true;s.paused=true;}else{s.stage='plan';delete s.confirmKind;s.paused=false;}
  } else if(s.stage==='audit'){
   const job=await store.job(token);
   if(n===1)s.stage='goal';
@@ -116,9 +125,11 @@ export async function advanceGeo({store,token,subject,report,choice,answer,revis
  } else if(s.stage==='plan'){
   if(n===1){s.stage='consultation';s.paused=true;}else if(n===2){s.stage='proposal';s.paused=true;}else if(n===3){s.stopped=true;s.paused=true;}
  }else if(n===1){s.stage='plan';s.paused=false;}else if(n===2){s.stopped=true;s.paused=true;}else if(n===3){s.stage='plan';s.paused=false;}
+ if(s.stage==='audit'&&session.state.stage!=='audit'&&session.state.stage!=='audit_confirm'){if(channel==='bot'){s.stage='audit_confirm';s.auditConfirmed=false;}else s.auditConfirmed=true;}
+ if(channel==='bot'&&['consultation','proposal'].includes(s.stage)&&session.state.stage!==s.stage){s.confirmKind=s.stage;s.stage='confirm';s.paused=true;}
  const saved=await store.save(token,subject,session.revision,s);if(!saved)return store.get(token,subject);
- if(s.service&&!s.stopped)await store.enqueue(token,s.service,report);
- const requestKind=['consultation','proposal'].includes(s.stage)&&session.state.stage!==s.stage?s.stage:s.stage==='audit'&&session.state.stage!=='audit'?'context-service':s.stage==='plan'&&session.state.stage!=='plan'?'context-plan':null;
+ if(s.service&&s.auditConfirmed&&!s.stopped)await store.enqueue(token,s.service,report);
+ const requestKind=['consultation','proposal'].includes(s.stage)&&session.state.stage!==s.stage?s.stage:['audit','audit_confirm'].includes(s.stage)&&!['audit','audit_confirm'].includes(session.state.stage)?'context-service':s.stage==='plan'&&session.state.stage!=='plan'?'context-plan':null;
  if(requestKind&&!s.isTest){
   await store.request(token,requestKind,{brand:report.brand,website:report.website,niche:report.niche,service:s.service,answers:s.answers,phone:s.phone||'',
    reportUrl:`/report/${token}`,requestedAt:new Date().toISOString(),meetingConfirmed:false});
@@ -160,7 +171,7 @@ export function createGeoCrmWorker({store,url=process.env.GEO_CRM_CONTEXT_WEBHOO
    if(!item.payload.phone||!await store.claimRequest(item.id))continue;
    try{const p=item.payload;const summary=[`GEO / ${item.kind}`,`Бренд: ${p.brand}`,`Сайт: ${p.website}`,`Послуга: ${p.service||'—'}`,...Object.entries(p.answers||{}).map(([k,v])=>`${k}: ${v}`),`Звіт: ${base}/geo/${item.report_token}`,item.kind==='consultation'?'Потрібно узгодити час розбору з Віталієм. Зустріч ще не підтверджена.':item.kind==='proposal'?'Запит на персональну пропозицію GEO.':'Уточнення до первинної заявки; нового ліда не створювати.'].join('\n');
     const r=await fetcher(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret,event_id:'geo:'+item.id,phone:p.phone,summary,kind:item.kind}),signal:AbortSignal.timeout(60000)});
-    const d=await r.json();if(!r.ok||d.ok!==true||!Number.isSafeInteger(Number(d.crm_id)))throw Error('CRM delivery not confirmed');await store.delivered(item.id);
+    const d=await r.json();if(r.ok&&d.ok===false&&d.retryable===true){await store.retryRequest(item.id);continue;}if(!r.ok||d.ok!==true||!Number.isSafeInteger(Number(d.crm_id)))throw Error('CRM delivery not confirmed');await store.delivered(item.id);
    }catch{await store.reviewRequest(item.id);console.warn('GEO CRM context needs review');}
   }
  }finally{busy=false;}};

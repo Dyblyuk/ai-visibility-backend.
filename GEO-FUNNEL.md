@@ -12,11 +12,11 @@ one Telegram recipient. Repeated starts resume the same state.
 ## Journey
 
 1. Basic PDF and evidence.
-2. Select one confirmed service, or enter another service.
+2. Select one confirmed service, or enter another service. Confirm paid scan initiation in the private in-app page; old bot buttons cannot authorize a new scan.
 3. Three unbranded questions to ChatGPT, Claude, Gemini and Perplexity.
 4. Business goal, SEO status, implementation team.
 5. Personalized three-step plan, with evidence and explicit verification limits.
-6. Request a discussion with Vitalii or a GEO proposal; no automatic appointment.
+6. Request a discussion with Vitalii or a GEO proposal; confirm the final request in the private in-app page. No automatic appointment.
 
 `stop` pauses the current series and retains report access. Opening a stopped session
 does not resume it. No legacy subscriber broadcast is part of this change.
@@ -24,6 +24,7 @@ does not resume it. No legacy subscriber broadcast is part of this change.
 ## Configuration
 
 - `GEO_FUNNEL_ENABLED=true`: enable only after the new SendPulse copy is tested.
+- `GEO_TEST_TELEGRAM_IDS`: owner test contacts, excluded from CRM and ad conversions.
 - `GEO_MAX_AUDITS_PER_DAY=10`: global paid-scan cap, one audit per original report.
 - `GEO_CRM_CONTEXT_WEBHOOK`, `GEO_CRM_CONTEXT_SECRET`: authenticated Make endpoint.
 - Optional `OTTERLY_API_KEY`, `OTTERLY_WORKSPACE_ID`: read existing monitoring.
@@ -45,7 +46,7 @@ The existing initial lead intake and owner assignment are preserved. Context aft
 service selection and plan completion, and explicit consultation/proposal requests,
 are stored in a durable outbox. Make looks up an exact phone match and adds a note to
 that existing card. It never creates a new card. Confirmed JSON `{ok:true,crm_id}` is
-required before marking delivered. Ambiguous failures become `needs_review` rather
+required before marking delivered. An initial CRM card that has not appeared yet is looked up again at one-minute intervals, at most five attempts, without creating another lead. Ambiguous mutation failures become `needs_review` rather
 than duplicate comments. Requests remain durable for reconciliation.
 
 ## Release / rollback

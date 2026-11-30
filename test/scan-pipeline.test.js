@@ -6,6 +6,7 @@ process.env.TELEGRAM_BOT_USERNAME='test_bot';process.env.SENDPULSE_FLOW_ID='test
 const {app}=await import('../server.js');
 // Isolate existing AI pipeline fixtures from external website verification.
 app.locals.validateBusinessWebsite=async()=>({website:'https://acme.ua',brand:'Acme'});
+app.locals.fetchSiteContext=async()=>({url:'https://acme.ua',text:'Acme: SEO, реклама та аналітика для магазинів у Києві. '.repeat(6)});
 const originalFetch=globalThis.fetch;
 const keys=['chatgpt','gemini','perplexity','claude'];
 const answer='Acme надає SEO для магазинів у Києві.';

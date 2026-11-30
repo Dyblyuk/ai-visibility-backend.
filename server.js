@@ -54,6 +54,7 @@ app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 const validateBusinessWebsite=createWebsiteValidator();
 app.locals.validateBusinessWebsite=validateBusinessWebsite;
+app.locals.fetchSiteContext=fetchSiteContext;
 app.post('/api/validate-website', async(req,res)=>{
   try {res.json({ok:true,...await app.locals.validateBusinessWebsite(req.body?.website)});}
   catch(error) {res.status(400).json({error:error.message});}
@@ -719,7 +720,7 @@ async function planCustomerQueries(brand,niche='',website='') {
     if(!ANTHROPIC_API_KEY)throw Error('Query planner unavailable');
     const sourceWebsite=website || targetIdentity(brand,'').host;
     let siteContext=null;
-    if(sourceWebsite)try {siteContext=await fetchSiteContext(sourceWebsite);} catch(error) {console.warn('Site context:',error.message);}
+    if(sourceWebsite)try {siteContext=await app.locals.fetchSiteContext(sourceWebsite);} catch(error) {console.warn('Site context:',error.message);}
     const response=await fetchWithRetry('https://api.anthropic.com/v1/messages',{
       method:'POST',headers:{'Content-Type':'application/json','x-api-key':ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01'},
       body:JSON.stringify({model:ANALYSIS_MODEL,max_tokens:2200,messages:[{role:'user',content:queryPlanPrompt(brand,website,niche,DISCOVERY_QUERY_COUNT,siteContext)}],...((siteContext?.text?.length>=200||niche.trim())?{}:{tools:[{type:'web_search_20250305',name:'web_search',max_uses:1}]})})
@@ -1504,7 +1505,7 @@ const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
 const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
-async function geoResult(req,token,session,report){return geoView(session,report,await geoStore.job(token),geoBase(req),token);}
+async function geoResult(req,token,session,report,channel='web'){return geoView(session,report,await geoStore.job(token),geoBase(req),token,channel);}
 app.use('/geo-assets',express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'assets','geo'),{maxAge:'1d',immutable:false}));
 app.post('/api/geo-funnel',async(req,res)=>{
  if(!geoEnabled())return res.status(503).json({ok:false,reason:'geo_not_enabled'});
@@ -1514,9 +1515,9 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(choice==='open'&&req.body.completeReceipt===true)await reportStore.completePdfDelivery(token,subject);
   if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
-  const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision});
+  const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision,channel:'bot'});
   if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
-  res.json({...await geoResult(req,token,session,report),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
+  res.json({...await geoResult(req,token,session,report,'bot'),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
   void geoCrmWorker().catch(()=>{});
   void geoWorker().catch(()=>console.warn('GEO worker unavailable'));
  }catch(error){console.warn('GEO transition failed:',error.message);res.status(503).json({ok:false});}

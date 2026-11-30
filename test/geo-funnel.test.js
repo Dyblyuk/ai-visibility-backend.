@@ -42,3 +42,26 @@ test('CRM worker requires a confirmed card update and never repeats an ambiguous
   await worker();await worker();assert.equal(attempts,1);assert.equal((await db.query('SELECT status FROM geo_funnel_requests')).rows[0].status,'needs_review');
  }finally{await db.close();}
 });
+
+test('CRM card creation delay is retried without a duplicate note or lost request',async()=>{
+ const {createGeoCrmWorker}=await import('../geo-funnel.js');const db=new PGlite();try{
+  const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();await reports.set('crm-delayed-token',report);await store.request('crm-delayed-token','proposal',{...report,phone:'380000000001',answers:{}});
+  let calls=0;const worker=createGeoCrmWorker({store,url:'https://fixture.example',secret:'synthetic',base:'https://fixture.example',fetcher:async()=>{calls++;return Response.json(calls===1?{ok:false,retryable:true,crm_id:0}:{ok:true,crm_id:123});}});
+  await worker();assert.equal((await db.query('SELECT status FROM geo_funnel_requests')).rows[0].status,'pending');await worker();assert.equal(calls,1);
+  await db.query("UPDATE geo_funnel_requests SET retry_at=NOW()-INTERVAL '1 minute'");await worker();await worker();assert.equal(calls,2);assert.equal((await db.query('SELECT status FROM geo_funnel_requests')).rows[0].status,'delivered');
+ }finally{await db.close();}
+});
+
+test('old native bot buttons cannot start another paid scan or submit a consultation request',async()=>{
+ const db=new PGlite();try{
+  const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db);await store.init();const token='native-confirmation-token';await reports.set(token,report);let session=await store.open(token,'owner',report);
+  const advance=async(choice,channel='bot')=>session=await advanceGeo({store,token,subject:'owner',report,choice,revision:session.revision,channel});
+  await advance('1');assert.equal(session.state.stage,'audit_confirm');assert.equal(await store.job(token),null);
+  await advance('1');assert.equal(session.state.stage,'service');assert.equal(await store.job(token),null);
+  await advance('1');await advance('1','web');assert.equal(session.state.stage,'audit');assert.equal((await store.job(token)).status,'queued');
+  await advance('1');await advance('1');await advance('1');await advance('1');assert.equal(session.state.stage,'plan');
+  await advance('1');assert.equal(session.state.stage,'confirm');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,0);
+  await advance('1');assert.equal(session.state.stage,'plan');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,0);
+  await advance('1');await advance('1','web');assert.equal(session.state.stage,'consultation');assert.equal((await store.pending()).filter(p=>p.kind==='consultation').length,1);
+ }finally{await db.close();}
+});
