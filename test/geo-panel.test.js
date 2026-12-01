@@ -1,13 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {GeoStore,advanceGeo} from '../geo-funnel.js';
+import {GeoStore,advanceGeo,geoView} from '../geo-funnel.js';
+import {nativeGeoFlow,nativeGeoBlocks} from '../geo-native.js';
 import {PostgresReportStore} from '../report-store.js';
 import {GeoDispatch} from '../geo-dispatch.js';
-import {createGeoPanelRelay,createGeoAuditSender,createGeoPresentationSender,geoPanelKeyboard} from '../geo-panel.js';
+import {createGeoPanelRelay,createGeoAuditSender,createGeoPresentationSender,geoPanelKeyboard,geoPanelMessages} from '../geo-panel.js';
 const base='https://reports.example.test',contact='6ab386e5289bd2c2e50e2e98',subject='synthetic-owner',token='synthetic-audit-panel';
 const report={brand:'Synthetic clinic',website:'https://fixture.example',queryPlan:{services:['ЛОР'],expectedCount:3},zoneOfInvisibility:[],ts:Date.now()};
 const native=(id,caption)=>({contact_id:contact,chain_id:'6b0d7e7963744437a507da1a',direction:2,data:{message_id:id,photo:'https://photo.example/image.jpg',caption,reply_markup:{inline_keyboard:[[{text:'one',callback_data:'one'}],[{text:'two',callback_data:'two'}],[{text:'three',callback_data:'three'}],[{text:'Мій звіт',web_app:{url:`${base}/geo/${token}`}}]]}}});
+test('v6 accepts only fresh known native blocks for the claimed contact without requiring a permanent URL button',()=>{
+ const at=Date.now(),m={...native(222,'caption'),chain_id:nativeGeoFlow,block_id:nativeGeoBlocks.audit,created_at:new Date(at).toISOString(),data:{photo:'image',message_id:222}};
+ const opts={token,contactId:contact,base,requestedAt:at};
+ assert.equal(geoPanelMessages([m],opts).length,1);
+ assert.equal(geoPanelMessages([{...m,contact_id:'foreign'}],opts).length,0);
+ assert.equal(geoPanelMessages([{...m,block_id:'unrelated'}],opts).length,0);
+ assert.equal(geoPanelMessages([{...m,created_at:new Date(at-60000).toISOString()}],opts).length,0);
+ assert.equal(geoPanelMessages([m],{...opts,requestedAt:undefined}).length,0);
+ assert.equal(geoPanelMessages([m],{...opts,requestedAt:undefined,knownMessageIds:[222]}).length,1);
+});
+test('v6 keeps the natively rendered keyboard and clears only previous GEO action cards',async()=>{
+ const f=await fixture();try{
+  const old=await f.store.get(token,subject);f.session=await f.store.save(token,subject,old.revision,{...old.state,flowVersion:5,stage:'basic',services:['A','B']});
+  const now=Date.now(),{item}=await claim(f,{kind:'panel',requestedAt:now}),calls=[];
+  const view=geoView(f.session,report,await f.store.job(token),base,token,'bot');
+  const message={...native(30,view.geoCaption),chain_id:nativeGeoFlow,block_id:nativeGeoBlocks.basic,created_at:new Date(now).toISOString()};
+  message.data.reply_markup.inline_keyboard=[[{text:view.geoChoice1,callback_data:'one'}],[{text:view.geoChoice2,callback_data:'two'}]];
+  const relay=createGeoPanelRelay({dispatch:f.dispatch,store:f.store,reportStore:f.reports,base,send:async(method,payload)=>{calls.push({method,payload});return method==='getMe'?{ok:true,result:{username:'TopMarketingsbot'}}:{ok:true};}});
+  const result=await relay({dispatch_id:item.id,capability:item.payload.capability,messages:[message,native(10,'old question')]});
+  assert.equal(result.ok,true);assert.equal(result.buttons,2);
+  assert.equal(calls.some(c=>c.method==='editMessageCaption'),false);
+  assert.equal(calls.find(c=>c.method==='editMessageReplyMarkup').payload.message_id,10);
+  assert.equal((await f.store.get(token,subject)).state.telegramPanelId,30);
+ }finally{await f.db.close();}
+});
 async function fixture(){const db=new PGlite(),reports=new PostgresReportStore(db);await reports.init();await reports.set(token,report);const store=new GeoStore(db,{version:4});await store.init();let s=await store.open(token,subject,report);await store.bindTelegram(token,subject,'990001');s=await advanceGeo({store,token,subject,report,choice:'1',revision:s.revision});s=await advanceGeo({store,token,subject,report,choice:'1',revision:s.revision});const dispatch=new GeoDispatch(store,{base,panelEnabled:()=>true,pdfEnabled:()=>true});await dispatch.init();return {db,reports,store,dispatch,session:s};}
 async function claim(f,notice){await f.dispatch.queue(token,subject,f.session,notice);const item=(await f.dispatch.pending())[0];const claimed=await f.dispatch.claim(item.id,item.payload.capability,{contactId:contact,providerStatus:1,reportToken:token});return {item,claimed};}
 test('Make panel relay removes all current and old buttons while an audit runs, and never touches a different recipient',async()=>{

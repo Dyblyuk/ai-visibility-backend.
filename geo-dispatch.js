@@ -1,5 +1,6 @@
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {dueGeoNotice,marketingAllowed} from './geo-v4.js';
+import {geoNativeTarget} from './geo-native.js';
 const hash=s=>createHash('sha256').update(String(s)).digest('hex');
 const done=new Set(['ready','failed','interrupted','limit_reached']);
 const enabled=(key,state)=>process.env[key]==='true'||(process.env[key]==='owner'&&state?.isTest===true);
@@ -52,7 +53,7 @@ export class GeoDispatch {
    const job=await this.store.job(item.token);
    if(job?.status==='ready'&&this.pdfEnabled(session.state)){
     if(session.state.stage!=='audit'||session.state.pdfDelivered)return {ok:false};
-    return {ok:true,deliveryType:'pdf',contactId,pdfUrl:`${this.base}/geo/${item.token}/audit.pdf`,pdfCaption:`📄 Поглиблений AI-аналіз послуги «${String(job.data.service).slice(0,150)}».\n\nУ PDF: рекомендації чотирьох AI-систем, конкуренти, повнота перевірки та пріоритетні дії.`,flowId:'6b0d7e7963744437a507da1a',blockId:'8b320e9b-ca17-46be-a117-fad3873649fb'};
+    return {ok:true,deliveryType:'pdf',contactId,pdfUrl:`${this.base}/geo/${item.token}/audit.pdf`,pdfCaption:`📄 Поглиблений AI-аналіз послуги «${String(job.data.service).slice(0,150)}».\n\nУ PDF: рекомендації чотирьох AI-систем, конкуренти, повнота перевірки та пріоритетні дії.`,...geoNativeTarget()};
    }
   }
   const s=structuredClone(session.state),now=this.clock();
@@ -65,7 +66,7 @@ export class GeoDispatch {
   if(kind!=='result')s.autoCount++;
   s.dispatchId=id;s.sendpulseContactId=contactId;
   const saved=await this.store.save(item.token,item.subject,session.revision,s);if(!saved)return {ok:false};
-  return {ok:true,deliveryType:'flow',contactId,flowId:'6b0d7e7963744437a507da1a',blockId:'8b320e9b-ca17-46be-a117-fad3873649fb'};
+  return {ok:true,deliveryType:'flow',contactId,...geoNativeTarget()};
  }
  async pdfReceipt(id,capability,provider){
   const item=await this.find(id,capability);if(!item||item.kind!=='result'||item.status!=='pdf_sending')return {ok:false};

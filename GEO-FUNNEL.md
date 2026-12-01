@@ -1,5 +1,10 @@
 # GEO conversation v5 — short funnel, 2026-12-01
 
+Native UI v6 uses SendPulse flow `6b0f029506269758a9048ed8`, with separate
+0/1/2/3-button cards and no delayed keyboard replacement. See
+`GEO-NATIVE-UI-REPLACEMENT.md` and the sanitized saved-provider contract
+`sendpulse-geo-v6.json`. The business state remains conversation v5.
+
 The basic three-page PDF is unchanged: brand knowledge, recommendation matrix,
 competitors and priorities remain. Recommendation rate is a sample proportion,
 not population brand awareness. Missing provider responses remain coverage gaps.

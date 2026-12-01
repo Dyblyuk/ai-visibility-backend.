@@ -1,6 +1,7 @@
-# Concrete SendPulse UI replacement — ready for owner review
+# SendPulse native UI v6 — implemented
 
-Date: 2026-12-01. Bot: TopMarketingsbot. Native flow: 6b0d7e7963744437a507da1a.
+Date: 2026-12-01. Bot: TopMarketingsbot. New native flow: 6b0f029506269758a9048ed8.
+Rollback flow: 6b0d7e7963744437a507da1a (preserved unchanged).
 
 ## Observed defect
 
@@ -13,23 +14,26 @@ zero-button audit panel, so this is an initial-render problem, not a missing loc
 The current API and Make SendPulse app expose listing/running flows, not editing
 their blocks. The verified public OpenAPI is:
 https://sendpulse.com/swagger/telegram/?lang=en
-The owner previously restricted changes to Make and excluded the SendPulse editor.
-That restriction must be changed explicitly before implementing this native layout.
-Do not replace Telegram's SendPulse webhook or move other product flows.
+The owner explicitly authorized the editor for this fix. The direct SendPulse
+integration verified the bot, saved flow name and status. Its tool set has no
+block-edit operation, so the isolated flow copy was built in the editor. Telegram's
+SendPulse webhook, credentials and other product flows remain unchanged.
 
-## Exact replacement to implement after authorization
+## Native layout
 
 Replace the universal photo/three-button block with a router keyed on geoStep and
 these dedicated native Message blocks. Add a string contact variable geo_step and
-map the existing API response geoStep into it in the open/choice/text API blocks.
+map the existing API response geoStep into it in the open API block. Choice/text
+APIs route back through open before the filter. A saved provider export with no
+private headers or recipient data is in `sendpulse-geo-v6.json`.
 The existing API state machine, recipient guard, audit job and Make dispatcher stay.
 
 | geoStep | Message | Native buttons | Free-text capture |
 |---|---|---|---|
 | basic | Existing report guide | Analysis / Discuss task | No |
-| service | Select one service | Up to two detected services / Type another | Yes, service name |
+| service | Select one service | Two detected services / Type another | Yes, service name |
 | custom | Type one service name | None | Yes, service name |
-| need | Choose task topic | GEO/SEO / Marketing performance / Other | No |
+| need | Choose task topic | GEO/SEO / Marketing performance / Other | Yes, task text |
 | needfree | Describe task/question | None | Yes, task text |
 | audit | Preparing analysis, actual progress | None | No continuation or other offer |
 | offer | Explain audit/strategy discussion | Discuss audit and strategy | No |
@@ -43,11 +47,13 @@ on the waiting or confirmation blocks. Preserve the existing system stop command
 The service selection API starts the scan; the waiting block does not continue to a
 menu. Only a confirmed audit-PDF receipt allows the subsequent strategy card.
 
-The server relay is already compatible with dedicated 0/1/2/3-button blocks. It
-recognizes the current action by label/callback rather than requiring three native
-buttons. Audit/PDF pending still rejects every old action immediately. Outside an
-audit it leaves the previous question visible until the next message exists, then
-normalizes the current keyboard and clears the previous one.
+When fewer than two services are detected, the native route opens the text-input
+card directly; there are no empty suggestion or wait buttons. The relay recognizes
+new cards by the verified contact, exact flow/block and event time or a persisted
+message id. It preserves the keyboard already rendered by v6, clears old GEO
+buttons, and updates only the audit's progress caption. Audit/PDF pending rejects
+every old action immediately. Outside an audit, the previous question remains
+until the next native card exists.
 
 ## Implementation and acceptance
 
@@ -59,5 +65,6 @@ normalizes the current keyboard and clears the previous one.
 5. Verify discussion/other task, automatic presentation, forecast URL, stop, stale
    actions, no duplicate paid jobs, no duplicate CRM request and no marketing during
    analysis or after handoff. Keep the owner test excluded from CRM/conversions.
-6. Publish the edited native flow only after the owner's UI test succeeds. Runtime
-   integrations and future sends continue through Make.
+6. Runtime integrations and future sends continue through Make. The rollout
+   selector is `GEO_NATIVE_FLOW_ID`; `SENDPULSE_FLOW_ID` controls fresh report links.
+   Both must point to v6 after verification. The old flow remains a rollback.

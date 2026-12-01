@@ -1,0 +1,444 @@
+{
+  "flowId": "6b0f029506269758a9048ed8",
+  "name": "GEO v6 — коротка воронка · чисті кнопки",
+  "exportedAt": "2026-12-01",
+  "blocks": [
+    {
+      "key": 0,
+      "id": "212338dd-1151-419f-85ce-d55fdc015d50",
+      "type": "switch_case",
+      "to": null,
+      "default": 9,
+      "cases": [
+        {
+          "to": 1
+        }
+      ]
+    },
+    {
+      "key": 1,
+      "id": "438c6650-f8e5-44ac-9dbb-d395899fc166",
+      "type": "external_request",
+      "to": 4
+    },
+    {
+      "key": 2,
+      "id": "e5be9408-bf03-4dd4-9166-acb15b9701a9",
+      "type": "switch_case",
+      "to": null,
+      "default": 23,
+      "cases": [
+        {
+          "step": "basic",
+          "to": 3
+        },
+        {
+          "step": "service",
+          "to": 10
+        },
+        {
+          "step": "need",
+          "to": 10
+        },
+        {
+          "step": "offer",
+          "to": 21
+        },
+        {
+          "step": "chatgpt",
+          "to": 25
+        },
+        {
+          "step": "forecast",
+          "to": 22
+        },
+        {
+          "step": "custom",
+          "to": 24
+        },
+        {
+          "step": "needfree",
+          "to": 24
+        }
+      ]
+    },
+    {
+      "key": 3,
+      "id": "991d3e8e-cc26-4b2b-9173-56e8470f2d85",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "{{geo_choice1}}",
+              "type": "postback",
+              "to": 16
+            },
+            {
+              "text": "{{geo_choice2}}",
+              "type": "postback",
+              "to": 17
+            }
+          ],
+          "caption": "{{$['geoCaption']}}"
+        }
+      ]
+    },
+    {
+      "key": 4,
+      "id": "d2cb5d6f-d1f4-4274-a972-b2600d363e35",
+      "type": "campaign",
+      "to": 12,
+      "messages": [
+        {
+          "type": "document"
+        },
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "{{$['reportSummary']}}\n\nДалі — поглиблена перевірка однієї послуги й персональний GEO-план."
+        }
+      ]
+    },
+    {
+      "key": 5,
+      "id": "d95fbe58-ee04-46b6-83e3-6106c5996353",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "📄 Ваш звіт ще чекає на вас.\n\nМожна побачити, у яких із 5 запитів AI рекомендує ваш бренд, кого згадує поруч і з якої дії варто почати.\n\nНатисніть «Поділитися контактом» під повідомленням — надішлемо PDF і повні відповіді AI у цей чат 👇"
+        },
+        {
+          "type": "userInput",
+          "variable": "Phone",
+          "to": 1,
+          "timeoutTo": 8,
+          "indicator": true
+        }
+      ]
+    },
+    {
+      "key": 6,
+      "id": "471dc1c3-7942-46b0-9546-ca88239fb42a",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "Ваш звіт готовий до перегляду 📄\n\nУ ньому — конкретні запити, згадки конкурентів і пріоритетні наступні кроки з поясненням, на чому вони ґрунтуються.\n\nЩоб отримати PDF, натисніть «Поділитися контактом» під повідомленням 👇\n\nЦе останнє нагадування про отримання звіту."
+        },
+        {
+          "type": "userInput",
+          "variable": "Phone",
+          "to": 1,
+          "timeoutTo": null,
+          "indicator": true
+        }
+      ]
+    },
+    {
+      "key": 7,
+      "id": "3ca5a352-ad86-4452-b2d4-d90993123d84",
+      "type": "switch_case",
+      "to": null,
+      "default": 5,
+      "cases": [
+        {
+          "to": 1
+        }
+      ]
+    },
+    {
+      "key": 8,
+      "id": "72a66128-4223-46f9-98a0-e40dfd412672",
+      "type": "switch_case",
+      "to": null,
+      "default": 6,
+      "cases": [
+        {
+          "to": 1
+        }
+      ]
+    },
+    {
+      "key": 9,
+      "id": "39dcc0b9-171c-4a0a-bb27-21b46e8aa9a7",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "📄 Ваш звіт AI-видимості готовий!\n\nУ PDF — знання бренду, рекомендації за 5 запитами, конкуренти з цитатами та пріоритетні дії. Після звіту можна обрати послугу для поглибленого аналізу й отримати персональний GEO-план.\n\nНатисніть «Поділитися контактом» — надішлемо PDF сюди. Менеджер Top Marketing може зв’язатися, щоб познайомитися й уточнити задачі. Час розбору з Віталієм узгоджується окремо."
+        },
+        {
+          "type": "userInput",
+          "variable": "Phone",
+          "to": 1,
+          "timeoutTo": 7,
+          "indicator": true
+        }
+      ]
+    },
+    {
+      "key": 10,
+      "id": "2aea7171-efa3-48db-a4d6-870e5782dead",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "{{geo_choice1}}",
+              "type": "postback",
+              "to": 16
+            },
+            {
+              "text": "{{geo_choice2}}",
+              "type": "postback",
+              "to": 17
+            },
+            {
+              "text": "{{geo_choice3}}",
+              "type": "postback",
+              "to": 18
+            }
+          ],
+          "caption": "{{$['geoCaption']}}"
+        },
+        {
+          "type": "userInput",
+          "variable": "geo_answer",
+          "to": 20,
+          "timeoutTo": null,
+          "indicator": false
+        }
+      ]
+    },
+    {
+      "key": 11,
+      "id": "07f572e6-a66d-4e59-88b4-2a294e46b509",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "Оновити мій стан",
+              "type": "postback",
+              "to": 12
+            }
+          ],
+          "caption": "Не вдалося оновити цей крок. Ваш базовий звіт і збережені відповіді залишаються доступними.\n\nНатисніть «Оновити мій стан» або відкрийте персональні матеріали:\nhttps://ai-visibility-backend-ybg2.onrender.com/geo/{{scan_token}}\n\nПовторний платний аналіз автоматично не запускається."
+        }
+      ]
+    },
+    {
+      "key": 12,
+      "id": "5868f93d-2f34-4165-9e4e-cebef9bb7e7d",
+      "type": "external_request",
+      "to": 2,
+      "choice": "open",
+      "geoStepMapping": {
+        "field": "{{$['geoStep']}}",
+        "variable_id": "6b0f034906269758a9048eea"
+      }
+    },
+    {
+      "key": 13,
+      "id": "89557f05-dde5-4d51-80a1-6de6045b35c0",
+      "type": "external_request",
+      "to": 12
+    },
+    {
+      "key": 14,
+      "id": "49c3dba4-4769-470f-8743-7963c8522b71",
+      "type": "campaign",
+      "to": 2,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "Відкрити мій AI-звіт",
+              "type": "web_url",
+              "to": null,
+              "url": "{{reportUrl}}"
+            }
+          ],
+          "caption": "Ви вже отримали цей AI-звіт. PDF залишається вище в чаті.\n\nЗа кнопкою нижче можна відкрити повні відповіді AI, докази й рекомендації та завантажити PDF ще раз."
+        }
+      ]
+    },
+    {
+      "key": 15,
+      "id": "54deede5-da70-452d-a49c-1e3930e83cca",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "Відкрити аналізатор",
+              "type": "web_url",
+              "to": null,
+              "url": "https://services.topmarketing.com.ua/"
+            },
+            {
+              "text": "Повторити отримання",
+              "type": "postback",
+              "to": 1
+            }
+          ],
+          "caption": "Не вдалося підтвердити видачу звіту.\n\nЯкщо PDF уже з’явився вище — він доступний у чаті. Якщо файла немає, зачекайте кілька хвилин і натисніть «Повторити отримання».\n\nЗа потреби можна підготувати новий аналіз на сайті."
+        }
+      ]
+    },
+    {
+      "key": 16,
+      "id": "6e2bc208-3dec-4d3f-8fa6-b8b649b18404",
+      "type": "external_request",
+      "to": 12,
+      "choice": "1",
+      "revision": "{{geo_revision}}"
+    },
+    {
+      "key": 17,
+      "id": "9462b380-e4e2-4103-bd9a-ec23acc8cd70",
+      "type": "external_request",
+      "to": 12,
+      "choice": "2",
+      "revision": "{{geo_revision}}"
+    },
+    {
+      "key": 18,
+      "id": "9f64cc61-f8bb-4d2e-beee-f54021a64fee",
+      "type": "external_request",
+      "to": 12,
+      "choice": "3",
+      "revision": "{{geo_revision}}"
+    },
+    {
+      "key": 19,
+      "id": "9f9ddaee-e835-4584-a88b-9022ae042561",
+      "type": "external_request",
+      "to": 12,
+      "choice": "stop",
+      "revision": "{{geo_revision}}"
+    },
+    {
+      "key": 20,
+      "id": "53acd75a-543f-4d64-b1fd-f14547c515b9",
+      "type": "external_request",
+      "to": 12,
+      "choice": "text",
+      "revision": "{{geo_revision}}"
+    },
+    {
+      "key": 21,
+      "id": "a92e0d89-4338-4b59-b29a-27e924cfcb25",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "{{geo_choice1}}",
+              "type": "postback",
+              "to": 16
+            }
+          ],
+          "caption": "{{$['geoCaption']}}"
+        }
+      ]
+    },
+    {
+      "key": 22,
+      "id": "af9d9390-7a7f-4c87-b84e-d4c2f952c65c",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "📊 Отримати прогноз і стратегію",
+              "type": "web_url",
+              "to": null,
+              "url": "https://ai-visibility-backend-ybg2.onrender.com/geo/{{scan_token}}/material/forecast"
+            }
+          ],
+          "caption": "{{$['geoCaption']}}"
+        }
+      ]
+    },
+    {
+      "key": 23,
+      "id": "2fd87b68-0dc2-4d97-a066-a5a4df777baa",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "{{$['geoCaption']}}"
+        }
+      ]
+    },
+    {
+      "key": 24,
+      "id": "d6790efd-95f5-4747-b397-8a6bdcd0cb18",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [],
+          "caption": "{{$['geoCaption']}}"
+        },
+        {
+          "type": "userInput",
+          "variable": "geo_answer",
+          "to": 20,
+          "timeoutTo": null,
+          "indicator": true
+        }
+      ]
+    },
+    {
+      "key": 25,
+      "id": "9f2e1acc-0472-48b8-9e3e-2e1492383dd7",
+      "type": "campaign",
+      "to": null,
+      "messages": [
+        {
+          "type": "photo",
+          "buttons": [
+            {
+              "text": "{{geo_choice2}}",
+              "type": "postback",
+              "to": 17
+            },
+            {
+              "text": "🤖 Про рекламу в ChatGPT",
+              "type": "web_url",
+              "to": null,
+              "url": "https://ai-visibility-backend-ybg2.onrender.com/geo/{{scan_token}}/material/chatgpt"
+            }
+          ],
+          "caption": "{{$['geoCaption']}}"
+        }
+      ]
+    }
+  ]
+}

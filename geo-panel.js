@@ -2,14 +2,18 @@
 // on the server; Make orchestrates the operation without a second credential.
 import {geoView} from './geo-funnel.js';
 import {geoOfferResources,chatgptPresentationCaption} from './geo-offers.js';
-const flow='6b0d7e7963744437a507da1a';
+import {legacyGeoFlow,nativeGeoFlow,nativeGeoBlocks} from './geo-native.js';
+const nativeBlocks=new Set(Object.values(nativeGeoBlocks));
 const strip=v=>String(v||'').replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const ok=r=>r?.ok===true||/message is not modified/i.test(r?.description||'');
-export function geoPanelMessages(messages,{token,contactId,base,allReports=false,knownMessageIds=[]}) {
+export function geoPanelMessages(messages,{token,contactId,base,allReports=false,knownMessageIds=[],requestedAt}) {
  const origin=new URL(base).origin;
  return (Array.isArray(messages)?messages:[]).slice(0,100).filter(m=>{
-  if(m.contact_id!==contactId||m.chain_id!==flow||m.direction!==2||!m.data?.photo||!Number.isSafeInteger(m.data?.message_id))return false;
+  if(m.contact_id!==contactId||![legacyGeoFlow,nativeGeoFlow].includes(m.chain_id)||m.direction!==2||!m.data?.photo||!Number.isSafeInteger(m.data?.message_id))return false;
   if(knownMessageIds.includes(m.data.message_id))return true;
+  // Make has already verified this contact's scan_token before claiming the
+  // event. New native cards intentionally have no permanent report/stop row.
+  if(m.chain_id===nativeGeoFlow&&nativeBlocks.has(m.block_id))return allReports||Number.isFinite(requestedAt)&&new Date(m.created_at).getTime()>=requestedAt-1500;
   return (m.data.reply_markup?.inline_keyboard||[]).flat().some(b=>{
    try{const u=new URL(b.web_app?.url||b.url);return u.origin===origin&&(u.pathname===`/geo/${token}`||(allReports&&/^\/geo\/[a-zA-Z0-9_-]{10,128}$/.test(u.pathname)));}catch{return false;}
   });
@@ -49,13 +53,14 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   if(!identity){const r=await send('getMe',{});if(r?.ok&&String(r.result?.username).toLowerCase()==='topmarketingsbot')identity=r.result;}
   if(!identity){await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'bot_identity_not_verified'};}
   const knownMessageIds=[session.state.telegramPanelId,...(session.state.clearedPanelIds||[])].filter(Number.isSafeInteger);
-  const ownRecords=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,knownMessageIds});
-  const records=session.state.stage==='audit'?geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,allReports:true,knownMessageIds}):ownRecords;
+  const ownRecords=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,knownMessageIds,requestedAt:item.payload.requestedAt});
+  const records=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,allReports:true,knownMessageIds});
   const job=await store.job(item.token),report=await reportStore.get(item.token);
   if(!report)return {ok:false};
   const view=geoView(session,report,job,base,item.token,'bot');
   const prefix=strip(view.geoCaption).slice(0,24);
   const current=ownRecords.find(m=>{
+   if(m.chain_id===nativeGeoFlow&&m.block_id!==nativeGeoBlocks[view.geoStep])return false;
    if(item.payload.requestedAt&&new Date(m.created_at).getTime()<item.payload.requestedAt-1500)return false;
    return session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix);
   });
@@ -76,8 +81,12 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   }
   session=await store.get(item.token,item.subject);if(session.revision!==item.revision)return {ok:false,stale:true};
   const reply_markup=geoPanelKeyboard(view,current,base,item.token);
-  const result=await send('editMessageCaption',{chat_id:session.state.telegramChatId,message_id:current.data.message_id,caption:view.geoCaption,parse_mode:'HTML',reply_markup});
-  if(!ok(result)){await dispatch.retryPanel(item);return {ok:false,retryable:true};}
+  // v6 renders the intended keyboard natively. Do not replace it after delivery;
+  // only progress captions change while the zero-button audit panel is active.
+  if(current.chain_id!==nativeGeoFlow||session.state.stage==='audit'){
+   const result=await send('editMessageCaption',{chat_id:session.state.telegramChatId,message_id:current.data.message_id,caption:view.geoCaption,parse_mode:'HTML',reply_markup});
+   if(!ok(result)){await dispatch.retryPanel(item);return {ok:false,retryable:true};}
+  }
   if(session.state.stage==='audit')await typing.start({token:item.token,subject:item.subject,chatId:session.state.telegramChatId,revision:item.revision});
   await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100),telegramPanelId:current.data.message_id,telegramPanelRevision:item.revision,panelSyncedAt:clock()})]);
   await dispatch.mark(item.id,'delivered');

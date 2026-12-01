@@ -79,6 +79,7 @@ export function geoShortView(session,report,job,base,token,metrics,progress,now=
  }else if(stage==='service'){
   image='service';text=reminder?'🔎 Залишився один крок: виберіть послугу або напишіть її назву. Перевіримо три запити у чотирьох AI-системах і надішлемо PDF: рекомендації, конкуренти та пріоритетні дії.':'🔎 Яку одну послугу або напрям перевірити?\n\nОтримаєте PDF: три цільові запити у ChatGPT, Claude, Gemini й Perplexity, кого рекомендують замість вас та з чого почати покращення.\n\nВиберіть нижче або напишіть назву повідомленням.';
   labels=(s.services||[]).slice(0,2).map((x,i)=>native(clean(x),i+1));labels.push(native('✍️ Вписати іншу послугу',3));input=true;
+  if((s.services||[]).length<2){labels=[];text='✍️ Напишіть назву однієї послуги або напряму повідомленням.\n\nПеревіримо три запити у ChatGPT, Claude, Gemini та Perplexity. Надішлемо PDF: кого рекомендують замість вас і які дії варто розглянути.';}
  }else if(stage==='custom'){
   image='service';text=reminder?'✍️ Напишіть лише назву послуги — цього досить, щоб запустити перевірку. PDF покаже, чи рекомендують вас і яких конкурентів AI називає замість вас.':'✍️ Напишіть назву однієї послуги або напряму повідомленням.\n\nНаприклад: «Лікування спини у Києві». Після відповіді одразу запустимо аналіз.';input=true;
  }else if(stage==='need'){
@@ -112,7 +113,8 @@ export function geoShortView(session,report,job,base,token,metrics,progress,now=
  const fm='https://fm.sendpul.se/911733bad820ff33b9a9ebba2d4a2ffe9513477/KPI%20Forecast/';
  const imageUrl=image==='forecast'?fm+'report.jpg':image==='chatgpt'?`${base}/geo-assets/chatgpt-ads-v2.jpg`:`${base}/geo-assets/${image}.jpg`;
  let caption='';for(const ch of text){const part=escape(ch);if(caption.length+part.length>1010)break;caption+=part;}
- return {ok:true,geoFlowVersion:5,geoCaption:caption,geoImageUrl:imageUrl,geoStep:stage,geoActions:labels,geoChoiceCount:labels.length,geoAcceptsText:input,
+ const uiStage=stage==='service'&&labels.length===0?'custom':stage==='calc_open'?'forecast':stage;
+ return {ok:true,geoFlowVersion:5,geoCaption:caption,geoImageUrl:imageUrl,geoStep:uiStage,geoActions:labels,geoChoiceCount:labels.length,geoAcceptsText:input,
   ...Object.fromEntries([1,2,3].map(n=>['geoChoice'+n,clean(labels.find(x=>x.choice===n)?.text||'Дочекайтеся повідомлення').slice(0,50)])),
   geoHasChoices:labels.length>0,geoRevision:session.revision,geoPageUrl:page,geoAuditUrl:page+'/audit',geoPdfUrl:page+'/audit.pdf',geoPlanUrl:page+'/plan',
   geoStopped:s.stopped?'yes':'no',geoJobStatus:job?.status||'none',geoProgress:progress,geoJobCreatedAt:job?.created_at||null,geoNotificationSent:job?.notification?.terminal===true,basicMetrics:metrics};
