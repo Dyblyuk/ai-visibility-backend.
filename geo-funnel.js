@@ -29,6 +29,7 @@ export class GeoStore {
   await this.db.query(`ALTER TABLE geo_funnel_requests ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0`);
   await this.db.query(`ALTER TABLE geo_funnel_requests ADD COLUMN IF NOT EXISTS retry_at TIMESTAMPTZ`);
   await this.db.query(`ALTER TABLE geo_funnel_jobs ADD COLUMN IF NOT EXISTS notification JSONB NOT NULL DEFAULT '{}'::jsonb`);
+  await this.db.query(`ALTER TABLE geo_funnel_jobs ADD COLUMN IF NOT EXISTS pdf BYTEA`);
  }
  async open(token,subject,report){
   const existing=await this.get(token,subject);if(existing)return existing;
@@ -45,6 +46,8 @@ export class GeoStore {
  async get(token,subject){const {rows}=await this.db.query('SELECT state,revision FROM geo_funnel_sessions WHERE token=$1 AND subject=$2',[token,subject]);return rows[0]||null;}
  async save(token,subject,revision,state){const {rows}=await this.db.query(`UPDATE geo_funnel_sessions SET state=$4::jsonb,revision=revision+1,updated_at=NOW() WHERE token=$1 AND subject=$2 AND revision=$3 RETURNING state,revision`,[token,subject,revision,JSON.stringify(state)]);return rows[0]||null;}
  async job(token){const {rows}=await this.db.query('SELECT id,status,data,created_at,notification FROM geo_funnel_jobs WHERE report_token=$1',[token]);return rows[0]||null;}
+ async auditPdf(token){const {rows}=await this.db.query('SELECT pdf FROM geo_funnel_jobs WHERE report_token=$1 AND status=\'ready\'',[token]);return rows[0]?.pdf?Buffer.from(rows[0].pdf):null;}
+ async saveAuditPdf(token,bytes){const {rows}=await this.db.query('UPDATE geo_funnel_jobs SET pdf=COALESCE(pdf,$2) WHERE report_token=$1 AND status=\'ready\' RETURNING pdf',[token,bytes]);if(!rows[0])throw Error('Audit is not ready');return Buffer.from(rows[0].pdf);}
  async enqueue(token,service,report){
   const old=await this.job(token);if(old)return old;
   const budget=await this.db.query(`INSERT INTO geo_funnel_daily_budget(day,used) VALUES ((NOW() AT TIME ZONE 'Europe/Kyiv')::date,1) ON CONFLICT(day) DO UPDATE SET used=geo_funnel_daily_budget.used+1 WHERE geo_funnel_daily_budget.used<$1 RETURNING used`,[Math.max(1,Math.min(100,Number(process.env.GEO_MAX_AUDITS_PER_DAY)||10))]);

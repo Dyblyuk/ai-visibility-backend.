@@ -64,6 +64,16 @@ and ambiguous CRM delivery. Progress notifications use the existing Telegram bot
 
 # GEO v4 — Make-only conversation (2026-12-01)
 
+## Service audit: locked panel and PDF (2026-12-01 update)
+
+Make scenario 10266738 has three delivery branches: normal SendPulse cards, panel edits, and service PDFs. `GEO_PANEL_SYNC_ENABLED` enables removal of the previous inline keyboards and a waiting message with no buttons. The same photo is updated about every 30 seconds. Make calls a one-use backend relay; the existing Telegram token stays on the server and its bot identity must be `TopMarketingsbot` before any edit. No Telegram webhook or SendPulse editor is changed. Late or repeated clicks stay inert on the server while the audit or PDF delivery is pending.
+
+`GEO_AUDIT_PDF_ENABLED` delivers the completed audit from `/geo/:token/audit.pdf`. The three-page service PDF is cached in `geo_funnel_jobs.pdf`, separately from the basic PDF. It covers three queries, four AI systems, recommendation counts, coverage, competitors and priorities. Brand knowledge is explicitly not re-assessed. A Make-triggered sendDocument must return a Telegram message id before the state advances to the review offer. Ambiguous sends require review and are not replayed automatically.
+
+Forecast and ChatGPT Ads cards explain their concrete use and show named actions. The forecast button opens the calculator directly through a private material link; that click suspends GEO marketing. ChatGPT Ads links to the approved pilot document. These links cannot open another offer during an active GEO audit. Site/contact prefill into the calculator remains separate work.
+
+The older native-flow limitations below describe the pre-update fallback when these switches are off.
+
 `GEO_FUNNEL_VERSION=4` selects the updated conversation for new report sessions. Existing sessions keep their previous state and are not enrolled in a historical broadcast. `GEO_V4_TEST_CHAT_IDS` enables the protected `ownerTestReset` request for explicitly allow-listed QA recipients only. Tests do not write to CRM.
 
 The existing SendPulse flow `6b0d7e7963744437a507da1a` remains the native entry. Its three dynamic buttons page longer menus, so all business needs remain available. The basic PDF and recipient guard stay unchanged. New conversations start with a short report guide; custom service input launches one durable audit. During the audit every transition is ignored, including the native stop button. The completed audit leads directly to the GEO review/proposal; the old SEO/team questionnaire and browser confirmation are not used in v4.
@@ -75,3 +85,4 @@ Make scenario: `10266738`. Set `GEO_DISPATCH_WEBHOOK` privately in Render. Owner
 Known native-flow limits without the SendPulse editor: its fixed WebApp/stop rows cannot be hidden through the public API; audit clicks are inert rather than visually disabled. The Make Telegram connection currently belongs to the separate Sales bot, so it must not be used to edit this bot's messages. The calculator opens the working Forecast URL and suspends GEO marketing; cross-product prefill/history and automated resume after a Forecast result require a separate authenticated handoff and are not claimed as implemented here. Generic callback buttons in old SendPulse messages use the contact's current revision, so users should continue from the latest card.
 
 Rollback: set `GEO_FUNNEL_VERSION=1` for new entries and unset `GEO_DISPATCH_WEBHOOK` to stop the new dispatcher. Existing reports, paid audit jobs, CRM records and source conversion attribution remain stored.
+

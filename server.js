@@ -1,6 +1,7 @@
 import {GeoStore,basicMetrics,advanceGeo,geoView,createGeoWorker,createGeoCrmWorker,createGeoNotifier} from './geo-funnel.js';
 import {renderGeoPage} from './geo-pages.js';
 import {GeoDispatch,createGeoDispatchWorker} from './geo-dispatch.js';
+import {createGeoPanelRelay,createGeoAuditSender} from './geo-panel.js';
 import {initialGeoV4} from './geo-v4.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
@@ -1510,6 +1511,15 @@ const geoBase=req=>process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`
 const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
 const geoNotifier=geoStore?createGeoNotifier({store:geoStore,send:telegramSend,base:process.env.RENDER_EXTERNAL_URL}):null;
 const geoDispatchWorker=geoDispatch?createGeoDispatchWorker({dispatch:geoDispatch}):null;
+async function ensureGeoAuditPdf(token){
+ const cached=await geoStore.auditPdf(token);if(cached)return cached;
+ const job=await geoStore.job(token);if(job?.status!=='ready'||!job.data.report)throw Error('Audit is not ready');
+ const base=process.env.RENDER_EXTERNAL_URL;
+ const bytes=await buildReportPdf({...job.data.report,isServiceAudit:true,reportUrl:`${base}/geo/${token}/audit`});
+ return geoStore.saveAuditPdf(token,bytes);
+}
+const geoPanelRelay=geoDispatch?createGeoPanelRelay({dispatch:geoDispatch,store:geoStore,reportStore,send:telegramSend,base:process.env.RENDER_EXTERNAL_URL}):null;
+const geoAuditSender=geoDispatch?createGeoAuditSender({dispatch:geoDispatch,store:geoStore,send:telegramSend,ensurePdf:ensureGeoAuditPdf,base:process.env.RENDER_EXTERNAL_URL}):null;
 const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
@@ -1525,6 +1535,8 @@ app.post('/api/geo-dispatch/:action',async(req,res)=>{
   if(req.params.action==='prepare')return res.json(await geoDispatch.prepare(dispatch_id,capability));
   if(req.params.action==='claim')return res.json(await geoDispatch.claim(dispatch_id,capability,req.body));
   if(req.params.action==='receipt')return res.json(await geoDispatch.receipt(dispatch_id,capability,req.body.accepted===true));
+  if(req.params.action==='render-panel')return res.json(await geoPanelRelay({...req.body,messages:req.body.history?.data||req.body.messages}));
+  if(req.params.action==='send-audit')return res.json(await geoAuditSender(req.body));
   return res.status(404).json({ok:false});
  }catch{return res.status(503).json({ok:false});}
 });
@@ -1536,6 +1548,10 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(choice==='open'&&req.body.completeReceipt===true)await reportStore.completePdfDelivery(token,subject);
   if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
+  if(req.body.ownerDiagnostics===true&&geoV4TestContact(req.body.chatId)){
+   const bot=await telegramSend('getMe',{});
+   return res.json({ok:bot.ok===true,telegramIdentity:bot.ok?{id:bot.result.id,username:bot.result.username}:null});
+  }
   // An explicitly allow-listed owner can reset only their delivered conversation
   // for rollout QA. Reports, paid jobs and CRM records are never removed.
   if(req.body.ownerTestReset===true&&geoV4TestContact(req.body.chatId)){
@@ -1547,6 +1563,8 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
   const view=await geoResult(req,token,session,report,'bot');
   res.json({...view,pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
+  await geoDispatch.queuePanel(token,subject,session);
+  if(process.env.GEO_PANEL_SYNC_ENABLED==='true'){const wake=setTimeout(()=>{void geoDispatchWorker().catch(()=>{});},1500);wake.unref();}
   void geoCrmWorker().catch(()=>{});
   void geoWorker().catch(()=>console.warn('GEO worker unavailable'));
  }catch(error){console.warn('GEO transition failed:',error.message);res.status(503).json({ok:false});}
@@ -1562,6 +1580,25 @@ async function pageSession(req,res){
  if(!rows[0]||!report){res.status(404).type('text').send('Почніть із персонального посилання у Telegram-боті.');return null;}
  return {session:rows[0],report,job:await geoStore.job(req.params.token)};
 }
+app.get('/geo/:token/audit.pdf',async(req,res)=>{
+ try{const data=await pageSession(req,res);if(!data)return;if(data.job?.status!=='ready')return res.sendStatus(404);
+  const pdf=await ensureGeoAuditPdf(req.params.token);
+  res.set('Content-Disposition',`attachment; filename="Top-Marketing-Service-Audit.pdf"; filename*=UTF-8''${encodeURIComponent('Top-Marketing-'+String(data.job.data.service||'Service').slice(0,80)+'.pdf')}`);
+  res.type('pdf').send(pdf);
+ }catch{res.status(503).type('text').send('PDF тимчасово недоступний. Повторіть відкриття документа.');}
+});
+app.get('/geo/:token/material/:key',async(req,res)=>{
+ try{const data=await pageSession(req,res);if(!data)return;
+  const resources={forecast:'https://top-marketing-kpi-forecast.onrender.com/kpi-calculator/',chatgpt:'https://topmarketing.com.ua/__l5e/assets-v1/05b02ba6-07ae-4e44-9e8d-1ed2967f6e4b/Top_Marketing_ChatGPT_Ads_Pilot_2026-11-03.pdf'};
+  if(!Object.hasOwn(resources,req.params.key))return res.sendStatus(404);
+  const {rows}=await reportStore.db.query('SELECT subject FROM geo_funnel_sessions WHERE token=$1',[req.params.token]);
+  const active=await reportStore.db.query(`SELECT token FROM geo_funnel_sessions WHERE subject=$1 AND state->>'stage'='audit' AND COALESCE(state->>'pdfDelivered','false')<>'true' ORDER BY updated_at DESC LIMIT 1`,[rows[0].subject]);
+  if(active.rows[0])return res.redirect(303,`/geo/${active.rows[0].token}`);
+  const patch={...(req.params.key==='forecast'?{paused:true,openedForecastAt:Date.now()}:{openedChatgptAt:Date.now()}),seen:[...new Set([...(data.session.state.seen||[]),req.params.key==='forecast'?'forecast':'chatgpt'])]};
+  await reportStore.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND revision=$2 AND state->>'stage'<>'audit'`,[req.params.token,data.session.revision,JSON.stringify(patch)]);
+  res.redirect(302,resources[req.params.key]);
+ }catch{res.status(503).type('text').send('Матеріал тимчасово недоступний. Спробуйте ще раз.');}
+});
 app.get(['/geo/:token','/geo/:token/audit','/geo/:token/plan'],async(req,res)=>{
  try{const data=await pageSession(req,res);if(!data)return;
   res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -1696,7 +1733,7 @@ app.get('/api/health', (req, res) => {
     reportLayoutVersion:10,discoveryQueryCount:DISCOVERY_QUERY_COUNT,
     models:{chatgpt:OPENAI_MODEL,gemini:GEMINI_MODEL,perplexity:"sonar",claude:CLAUDE_MODEL,analysis:ANALYSIS_MODEL},
     deadlinesMs:{provider:PROVIDER_TIMEOUT_MS,analysis:ANALYSIS_TIMEOUT_MS,queryPlan:PLAN_TIMEOUT_MS},
-    geoFunnel:{version:Number(process.env.GEO_FUNNEL_VERSION)||1,enabled:geoEnabled(),durable:Boolean(geoStore),makeDispatch:Boolean(process.env.GEO_DISPATCH_WEBHOOK),otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
+    geoFunnel:{version:Number(process.env.GEO_FUNNEL_VERSION)||1,enabled:geoEnabled(),durable:Boolean(geoStore),makeDispatch:Boolean(process.env.GEO_DISPATCH_WEBHOOK),panelSync:process.env.GEO_PANEL_SYNC_ENABLED==='true',auditPdf:process.env.GEO_AUDIT_PDF_ENABLED==='true',otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
     reportStorage: { kind: reportStore.kind, durable: reportStore.durable },
     adConversions: trackingStatus(process.env, reportStore.durable),
     keys: {

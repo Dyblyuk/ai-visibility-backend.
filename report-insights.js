@@ -55,9 +55,9 @@ export function buildReportInsights(data) {
         action:`Порівняйте цитати ${confused.map(item => item.label).join(', ')} з офіційною назвою, діяльністю та географією компанії. Перевірте узгодженість цих даних на сайті й публічних профілях; виправляйте лише підтверджені розбіжності.`,
         impact:'Допоможе виявити плутанину з іншою компанією або неповний опис.', evidence:confused.map(item => `knowledge-${item.key}`)});
     } else if (strongest) {
-      actions.push({priority:'Середній', title:'Відокремити знання бренду від вибору постачальника',
-        observation:`Знання бренду: ${recognitionScore ?? 'немає даних'}${recognitionScore === null ? '' : '/100'}; рекомендації: ${summary.totalRecommended}/${summary.totalSuccessful}.`,
-        action:`Збережіть усі 5 формулювань і конфігурацію моделей. Повторіть ту саму перевірку після конкретних змін, порівнюючи кожну пару AI та запиту. Для бізнес-ефекту окремо перевіряйте переходи й якісні звернення в аналітиці.`,
+      actions.push({priority:'Середній', title:data.isServiceAudit?'Повторити ті самі запити після змін':'Відокремити знання бренду від вибору постачальника',
+        observation:data.isServiceAudit?`Рекомендації послуги: ${summary.totalRecommended}/${summary.totalSuccessful}. Знання бренду окремо не переоцінювали.`:`Знання бренду: ${recognitionScore ?? 'немає даних'}${recognitionScore === null ? '' : '/100'}; рекомендації: ${summary.totalRecommended}/${summary.totalSuccessful}.`,
+        action:`Збережіть усі ${expectedQueries} формулювання і конфігурацію моделей. Повторіть ту саму перевірку після конкретних змін, порівнюючи кожну пару AI та запиту. Для бізнес-ефекту окремо перевіряйте переходи й якісні звернення в аналітиці.`,
         impact:'Дасть порівнюване вимірювання; різний набір запитів не покаже надійної динаміки.', evidence:queries.flatMap(item => item.evidence)});
     }
   }
@@ -76,3 +76,4 @@ export function buildReportInsights(data) {
     topFinding, priorityAction:actions[0]?.action || '', topCompetitor:competitors[0]?.name || '',
     confidence:summary.totalSuccessful === 0 ? 'unavailable' : missing > 0 ? 'partial' : 'complete'};
 }
+

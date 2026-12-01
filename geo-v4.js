@@ -13,13 +13,13 @@ const moves={
  basic:['service','need','forecast'],custom:['service','menu','closed'],
  need:['need:Рекомендації бренду в AI','need:SEO та GEO разом','need_more'],
  need_more:['need:Зрозуміти, з чого почати','needfree','need'],
- offer:['consultation','forecast','proposal'],forecast:['calc_open','chatgpt','resume'],
- chatgpt:['chatgpt_info','request:ChatGPT Ads','followup'],chatgpt_info:['request:ChatGPT Ads','followup','resume'],
- followup:['request:Шлях клієнта на сайті','tasks','resume'],
+ offer:['consultation','forecast','proposal'],forecast:['calc_open','chatgpt','offer'],
+ chatgpt:['chatgpt_info','request:ChatGPT Ads','forecast'],chatgpt_info:['request:ChatGPT Ads','followup','offer'],
+ followup:['request:Шлях клієнта на сайті','tasks','offer'],
  tasks:['svc_ads','svc_geo','tasks_more'],tasks_more:['svc_site','svc_bot','requestfree'],
  request:['answer:Більше цільових звернень','answer:Масштабувати продажі','requestfree'],
  calc_open:['forecast_link','chatgpt','resume'],calc_result:['request:Прогноз реклами','chatgpt','resume'],
- menu:['forecast','chatgpt','menu_more'],menu_more:['followup','tasks','basic'],
+ menu:['forecast','chatgpt','tasks'],menu_more:['followup','tasks','basic'],
  park:['menu','closed','basic'],closed:['basic','menu','closed'],
  accepted:['basic','accepted','accepted'],request_ok:['basic','request_ok','request_ok']
 };
@@ -56,7 +56,7 @@ export async function advanceGeoV4({store,token,subject,report,choice,answer,rev
  const job=await store.job(token);
  // The paid check is atomic from the user's point of view. Every old button,
  // including the fixed native stop button, is inert while it is running.
- if(session.state.stage==='audit'&&!terminal.has(job?.status))return session;
+ if(session.state.stage==='audit'&&(!terminal.has(job?.status)||(job?.status==='ready'&&!session.state.pdfDelivered)))return session;
  if(choice==='open'||choice==='status')return session;
  if(Number(revision)!==session.revision)return session;
  const s=structuredClone(session.state),text=clean(answer);
@@ -70,9 +70,10 @@ export async function advanceGeoV4({store,token,subject,report,choice,answer,rev
   else {s.answers.goal=text;action='offer';}
  } else action=choices(s)[Number(choice)-1];
  if(!action||action==='status')return session;
+ if(!s.managerRequested&&!s.stopped)s.paused=false;
  if(action.startsWith('service:')) {
   const old=await store.job(token);
-  if(old){s.service=old.data.service;enter(s,terminal.has(old.status)?'offer':'audit',now);s.resultNotice=terminal.has(old.status);}
+  if(old){s.service=old.data.service;const needsPdf=old.status==='ready'&&!s.pdfDelivered;enter(s,needsPdf||!terminal.has(old.status)?'audit':'offer',now);s.resultNotice=terminal.has(old.status)&&!needsPdf;}
   else {s.service=action.slice(8);s.auditConfirmed=true;enter(s,'audit',now);}
  } else if(action.startsWith('need:')) {s.answers.goal=action.slice(5);enter(s,'offer',now);}
  else if(action.startsWith('request:')) {s.topic=action.slice(8);s.paused=false;enter(s,'request',now);}
@@ -100,13 +101,14 @@ export function geoViewV4(session,report,job,base,token,metrics,progress,now=Dat
  if(stage==='need_more'){text='Оберіть задачу або напишіть свій варіант повідомленням.';labels=['Зрозуміти, з чого почати','Написати свою задачу','Повернутись до варіантів'];}
  if(stage==='tasks'){labels=['Більше цільових заявок','Видимість у Google та AI','Ще три варіанти'];}
  if(stage==='tasks_more'){text=content.tasks.text;labels=['Сайт і конверсія','Бот і робота із заявками','Описати свою задачу'];}
- if(stage==='menu'){labels=['Прогноз і стратегія','ChatGPT Ads','Ще можливості'];}
+ if(stage==='basic')labels=['Проаналізувати послугу','Уточнити мою задачу','Прогноз реклами та стратегія'];
+ if(stage==='menu'){labels=['Прогноз бюджету та звернень','Оцінити ChatGPT Ads','Послуги під мою задачу'];}
  if(stage==='menu_more'){text=content.menu.text;labels=['Практична порада','Послуги під мою задачу','Повернутись до AI-звіту'];}
  if(stage==='request'){labels=['Більше цільових звернень','Масштабувати продажі','Написати свою задачу'];}
  if(stage==='audit') {
   const seconds=Math.max(0,Math.floor((now-new Date(job?.created_at||now).getTime())/1000));
-  text=`⏳ Готуємо аналіз «${s.service}».\n\n${progress.label}\nМинуло: ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}.\n\nРезультат з’явиться тут автоматично. Під час перевірки інші кроки не запускаються.`;
-  labels=['Переглянути статус','Аналіз триває','Чекаю на результат'];
+  text=job?.status==='ready'?`📄 Перевірку «${s.service}» завершено. Готуємо PDF зі всіма результатами.\n\nНадішлемо файл у цей чат. Дочекайтеся документа — після нього з’являться наступні пропозиції.`:`⏳ Ваш аналіз «${s.service}» готується.\n\nОрієнтовно 2–3 хвилини; інколи перевірка триває довше.\n${progress.label}\nМинуло: ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}.\n\nPDF із результатом надішлемо сюди автоматично. Під час перевірки інші кроки не запускаються.`;
+  labels=[];
  }
  if(stage==='offer'&&s.resultNotice){
   const d=job?.status==='ready'?buildReportInsights(job.data.report):null;
@@ -114,7 +116,16 @@ export function geoViewV4(session,report,job,base,token,metrics,progress,now=Dat
   text=result+content.offer.text;
  }
  if(stage==='offer')labels=['Так, хочу розбір','Поки не готовий','Підготувати GEO-пропозицію'];
- if(stage==='forecast')labels=['Отримати прогноз і стратегію','Інші можливості','Повернутись до попереднього кроку'];
+ if(stage==='forecast'){
+  text='🔮 Який бюджет закласти на Google Ads і скільки звернень можна очікувати?\n\nПерсональний прогноз допоможе оцінити:\n• стартовий рекламний бюджет;\n• можливу кількість і вартість звернень;\n• які напрями варто просувати першими;\n• початкову стратегію запуску.\n\nТак ви зможете оцінити доцільність реклами до витрат на запуск. Це розрахунковий сценарій на основі ваших даних, а не гарантія результату.';
+  labels=['Розрахувати бюджет і звернення','Дізнатися про ChatGPT Ads','Розібрати мій GEO-звіт'];
+ }
+ if(stage==='chatgpt'){
+  text='💬 Чи може ChatGPT Ads стати ще одним джерелом цільових звернень для вашого бізнесу?\n\nПеред тестом перевіримо:\n• чи підходять ваш продукт і географія;\n• яку пропозицію показувати потенційному клієнту;\n• куди вести людину після реклами;\n• як оцінювати якість заявок і доцільність масштабування.\n\nПерегляньте умови пілоту або залиште задачу — оцінимо цей канал саме для вашого бізнесу.';
+  labels=['Переглянути умови ChatGPT Ads','Оцінити для мого бізнесу','Прогноз бюджету та звернень'];
+ }
+ if(stage==='chatgpt_info')labels=['Оцінити ChatGPT Ads для мене','Чекліст перед запуском реклами','Розібрати мій GEO-звіт'];
+ if(stage==='followup')labels=['Розібрати шлях до заявки','Послуги під мою задачу','Повернутись до GEO-розбору'];
  if(stage==='calc_open'){text='Відкрийте калькулятор за посиланням нижче. Автоматичну GEO-серію призупинено, щоб вона не переривала розрахунок. До інших можливостей можна перейти кнопкою.';labels=['Посилання на калькулятор нижче','Пропустити й переглянути далі','Повернутись до попереднього кроку'];}
  if(['custom','needfree','requestfree'].includes(stage))labels=['Повернутись до попереднього кроку','Усі можливості','Завершити перегляд'];
  if(['accepted','request_ok'].includes(stage))labels=['Мій AI-звіт','Запит уже збережено','Чекаю на менеджера'];
@@ -128,5 +139,5 @@ const appendix=stage==='calc_open'?'\n\n<a href="https://top-marketing-kpi-forec
  if(!/^[\p{Emoji_Presentation}]/u.test(text))text='💡 '+text;
  // Keep valid HTML entities and UTF-16 surrogate pairs at Telegram's limit.
  let caption='';for(const char of text){const next=escape(char);if(caption.length+next.length+appendix.length>1010)break;caption+=next;}
- return {ok:true,geoCaption:caption+appendix,geoImageUrl:image,geoStep:stage,geoChoice1:clean(labels[0]||'Повернутись до звіту').slice(0,50),geoChoice2:clean(labels[1]||'Усі можливості').slice(0,50),geoChoice3:clean(labels[2]||'Повернутись до попереднього кроку').slice(0,50),geoRevision:session.revision,geoPageUrl:page,geoAuditUrl:page+'/audit',geoPlanUrl:page+'/plan',geoStopped:s.stopped?'yes':'no',geoJobStatus:job?.status||'none',geoProgress:progress,geoJobCreatedAt:job?.created_at||null,geoNotificationSent:job?.notification?.terminal===true,basicMetrics:metrics};
+ return {ok:true,geoCaption:caption+appendix,geoImageUrl:image,geoStep:stage,geoChoice1:clean(labels[0]||'Аналіз готується').slice(0,50),geoChoice2:clean(labels[1]||'Дочекайтеся PDF').slice(0,50),geoChoice3:clean(labels[2]||'Результат надійде автоматично').slice(0,50),geoHasChoices:stage!=='audit',geoRevision:session.revision,geoPageUrl:page,geoAuditUrl:page+'/audit',geoPdfUrl:page+'/audit.pdf',geoPlanUrl:page+'/plan',geoStopped:s.stopped?'yes':'no',geoJobStatus:job?.status||'none',geoProgress:progress,geoJobCreatedAt:job?.created_at||null,geoNotificationSent:job?.notification?.terminal===true,basicMetrics:metrics};
 }
