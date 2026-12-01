@@ -56,12 +56,11 @@ no empty polling or Sleep modules. `short:offer` / `short:reminder` event identi
 cannot be blocked by obsolete events at the same revision. Claim revalidates the
 current step, elapsed time, recipient token and subscription immediately before send.
 
-The existing native SendPulse flow `6b0d7e7963744437a507da1a` supplies callbacks and
-free text. A Make-authorized one-use server relay replaces its keyboard with the
-current 0/1/2/3 actions and clears earlier cards. No SendPulse editor or Telegram
-webhook change is used. The native fixed layout can briefly appear before the
-relay edit (normally a few seconds); the server ignores all audit actions from the
-moment the audit begins. This is not an atomic native SendPulse layout change.
+The native SendPulse flow `6b0f029506269758a9048ed8` renders separate cards
+with exactly the intended buttons. Choice/text APIs refresh through one open API
+and a `geo_step` filter. The Make-authorized relay preserves v6 keyboards, clears
+earlier GEO actions and updates the zero-button audit progress. The prior flow
+remains unchanged for rollback; Telegram's SendPulse webhook is unchanged.
 
 An edited waiting card is recognized by its persisted Telegram message id even
 after its WebApp button is removed. Progress updates about every 30 seconds reuse

@@ -91,4 +91,30 @@ test('the ChatGPT presentation is confirmed once and an ambiguous send is never 
   }finally{await f.db.close();}
  }
 });
+test('caption failure preserves keyboard cleanup so retry cannot repeat old edits',async()=>{
+ const f=await fixture();try{
+  const {item}=await claim(f,{kind:'panel'}),calls=[];
+  const relay=createGeoPanelRelay({dispatch:f.dispatch,store:f.store,reportStore:f.reports,base,send:async(method,payload)=>{calls.push({method,payload});if(method==='getMe')return {ok:true,result:{username:'TopMarketingsbot'}};return method==='editMessageCaption'?{ok:false,description:'Too Many Requests'}:{ok:true};}});
+  const current=native(20,'⏳ Ваш аналіз «ЛОР» готується.');
+  assert.equal((await relay({dispatch_id:item.id,capability:item.payload.capability,messages:[current,native(10,'old')]})).retryable,true);
+  assert.ok((await f.store.get(token,subject)).state.clearedPanelIds.includes(10));
+  await f.dispatch.mark(item.id,'claimed');
+  await relay({dispatch_id:item.id,capability:item.payload.capability,messages:[current,native(10,'old')]});
+  assert.equal(calls.filter(c=>c.method==='editMessageReplyMarkup'&&c.payload.message_id===10).length,1);
+ }finally{await f.db.close();}
+});
+test('native audit starts typing before cleanup and reuses successful cleanup from the same recipient',async()=>{
+ const f=await fixture();try{
+  await f.reports.set('older-report',report);
+  await f.store.db.query('INSERT INTO geo_funnel_sessions(token,subject,state) VALUES ($1,$2,$3::jsonb)',['older-report',subject,JSON.stringify({version:4,stage:'closed',paused:true,clearedPanelIds:[11]})]);
+  const {item}=await claim(f,{kind:'panel',requestedAt:Date.now()}),calls=[];
+  const current={...native(20,'⏳ Ваш аналіз «ЛОР» готується.'),chain_id:nativeGeoFlow,block_id:nativeGeoBlocks.audit,created_at:new Date().toISOString(),data:{message_id:20,photo:'native.jpg',caption:'⏳ Ваш аналіз «ЛОР» готується.',reply_markup:{remove_keyboard:true}}};
+  const relay=createGeoPanelRelay({dispatch:f.dispatch,store:f.store,reportStore:f.reports,base,send:async(method,payload)=>{calls.push({method,payload});return method==='getMe'?{ok:true,result:{username:'TopMarketingsbot'}}:{ok:true};}});
+  const result=await relay({dispatch_id:item.id,capability:item.payload.capability,messages:[current,native(11,'already cleared'),native(10,'older question')]});
+  assert.equal(result.ok,true);assert.equal(result.buttons,0);
+  assert.equal(calls.some(c=>c.payload.message_id===11),false);
+  assert.ok(calls.findIndex(c=>c.method==='sendChatAction')<calls.findIndex(c=>c.method==='editMessageReplyMarkup'));
+  assert.equal(calls.some(c=>c.method==='editMessageCaption'),false);
+ }finally{await f.db.close();}
+});
 

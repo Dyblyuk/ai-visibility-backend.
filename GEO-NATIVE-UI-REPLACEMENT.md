@@ -68,3 +68,14 @@ until the next native card exists.
 6. Runtime integrations and future sends continue through Make. The rollout
    selector is `GEO_NATIVE_FLOW_ID`; `SENDPULSE_FLOW_ID` controls fresh report links.
    Both must point to v6 after verification. The old flow remains a rollback.
+
+## Observed owner acceptance, 2026-12-01
+
+The owner used the real Telegram buttons: guide (2 actions) -> service (2 services
+plus custom) -> Orthopedics/Traumatology -> waiting (0 actions) -> confirmed audit
+PDF -> strategy card (1 action) -> request confirmation (0 actions). The actual
+PDF sender returned a confirmed success at 17:55:02Z and the strategy card followed
+at 17:55:04Z. The test contact stays excluded from CRM/conversion creation.
+The 104-check suite passed before rollout. Follow-up regression checks cover
+persisting successful old-keyboard cleanup after a caption failure, sharing cleanup
+across the same recipient's sessions, and starting typing before history cleanup.

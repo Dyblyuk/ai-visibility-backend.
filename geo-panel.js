@@ -64,31 +64,39 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
    if(item.payload.requestedAt&&new Date(m.created_at).getTime()<item.payload.requestedAt-1500)return false;
    return session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix);
   });
-  const cleared=new Set(session.state.clearedPanelIds||[]);
+  const previous=await store.db.query(`SELECT state->'clearedPanelIds' AS ids FROM geo_funnel_sessions WHERE subject=$1 ORDER BY updated_at DESC LIMIT 20`,[item.subject]);
+  const cleared=new Set([...(session.state.clearedPanelIds||[]),...previous.rows.flatMap(r=>Array.isArray(r.ids)?r.ids:[])]);
+  const clearedIds=()=>[...cleared].filter(Number.isSafeInteger).sort((a,b)=>a-b).slice(-100);
+  // A long QA history must not delay the live typing signal. The native audit
+  // card already has no choices; begin its bounded pulse before older cleanup.
+  if(current?.chain_id===nativeGeoFlow&&session.state.stage==='audit')await typing.start({token:item.token,subject:item.subject,chatId:session.state.telegramChatId,revision:item.revision});
   // Do not remove the user's current question while the next native card is
   // still missing. The audit itself locks previous choices immediately.
   const clearPrevious=!!current||session.state.stage==='audit';
   for(const m of records){
    if(!clearPrevious)break;
    const id=m.data.message_id;if(id===current?.data.message_id||cleared.has(id))continue;
+   if(!(m.data.reply_markup?.inline_keyboard||[]).flat().length){cleared.add(id);continue;}
    session=await store.get(item.token,item.subject);if(session.revision!==item.revision)return {ok:false,stale:true};
    if(ok(await send('editMessageReplyMarkup',{chat_id:session.state.telegramChatId,message_id:id,reply_markup:{inline_keyboard:[]}})))cleared.add(id);
   }
+  // Keep successful cleanup even if Telegram rejects the following caption.
+  // Otherwise each retry would erase the same old keyboards and hit rate limits.
+  await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:clearedIds()})]);
   if(!current){
-   await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100)})]);
    await dispatch.retryPanel(item);
-   return {ok:false,retryable:true};
+   return {ok:false,retryable:true,reason:'native_card_not_visible'};
   }
   session=await store.get(item.token,item.subject);if(session.revision!==item.revision)return {ok:false,stale:true};
   const reply_markup=geoPanelKeyboard(view,current,base,item.token);
   // v6 renders the intended keyboard natively. Do not replace it after delivery;
   // only progress captions change while the zero-button audit panel is active.
-  if(current.chain_id!==nativeGeoFlow||session.state.stage==='audit'){
+  if(current.chain_id!==nativeGeoFlow||session.state.stage==='audit'&&item.payload.kind==='progress'){
    const result=await send('editMessageCaption',{chat_id:session.state.telegramChatId,message_id:current.data.message_id,caption:view.geoCaption,parse_mode:'HTML',reply_markup});
-   if(!ok(result)){await dispatch.retryPanel(item);return {ok:false,retryable:true};}
+   if(!ok(result)){await dispatch.retryPanel(item);return {ok:false,retryable:true,reason:'caption_not_updated'};}
   }
   if(session.state.stage==='audit')await typing.start({token:item.token,subject:item.subject,chatId:session.state.telegramChatId,revision:item.revision});
-  await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100),telegramPanelId:current.data.message_id,telegramPanelRevision:item.revision,panelSyncedAt:clock()})]);
+  await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:clearedIds(),telegramPanelId:current.data.message_id,telegramPanelRevision:item.revision,panelSyncedAt:clock()})]);
   await dispatch.mark(item.id,'delivered');
   const deck=session.state.stage==='chatgpt'?await presentation({token:item.token,subject:item.subject,revision:item.revision}):null;
   return {ok:true,messageId:current.data.message_id,buttons:reply_markup.inline_keyboard.length,...(deck?{presentation:deck}:{} )};
