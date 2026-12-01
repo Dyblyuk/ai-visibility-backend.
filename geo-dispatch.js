@@ -18,7 +18,7 @@ export class GeoDispatch {
  async find(id,capability){if(typeof id!=='string'||typeof capability!=='string'||capability.length!==64)return null;return (await this.db.query(`SELECT * FROM geo_dispatch WHERE id=$1 AND payload->>'capabilityHash'=$2`,[id,hash(capability)])).rows[0]||null;}
  async mark(id,status){await this.db.query(`UPDATE geo_dispatch SET status=$2,updated_at=NOW() WHERE id=$1`,[id,status]);}
  async retryPanel(item){const attempts=Number(item.payload.attempts||0)+1;await this.db.query(`UPDATE geo_dispatch SET status=$2,payload=payload || $3::jsonb,updated_at=NOW() WHERE id=$1 AND status='claimed'`,[item.id,attempts<4?'queued':'needs_review',JSON.stringify({attempts,notBefore:this.clock()+1500})]);}
- async queuePanel(token,subject,session){if(session.state.version===4&&this.panelEnabled(session.state))await this.queue(token,subject,session,{kind:'panel',notBefore:this.clock()+1200});}
+ async queuePanel(token,subject,session){if(session.state.version===4&&this.panelEnabled(session.state))await this.queue(token,subject,session,{kind:'panel',requestedAt:this.clock(),notBefore:this.clock()+1200});}
  async prepare(id,capability){
   const item=await this.find(id,capability);if(!item||!['sending','queued'].includes(item.status))return {ok:false};
   const session=await this.store.get(item.token,item.subject);if(!session||session.revision!==item.revision)return {ok:false};

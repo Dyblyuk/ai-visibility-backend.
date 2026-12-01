@@ -1563,7 +1563,7 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
   const view=await geoResult(req,token,session,report,'bot');
   res.json({...view,pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
-  await geoDispatch.queuePanel(token,subject,session);
+  if(choice!=='status')await geoDispatch.queuePanel(token,subject,session);
   if(process.env.GEO_PANEL_SYNC_ENABLED==='true'){const wake=setTimeout(()=>{void geoDispatchWorker().catch(()=>{});},1500);wake.unref();}
   void geoCrmWorker().catch(()=>{});
   void geoWorker().catch(()=>console.warn('GEO worker unavailable'));

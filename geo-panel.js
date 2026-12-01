@@ -43,7 +43,10 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   if(!report)return {ok:false};
   const view=geoView(session,report,job,base,item.token,'bot');
   const prefix=strip(view.geoCaption).slice(0,24);
-  const current=ownRecords.find(m=>session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix));
+  const current=ownRecords.find(m=>{
+   if(item.payload.requestedAt&&new Date(m.created_at).getTime()<item.payload.requestedAt-1500)return false;
+   return session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix);
+  });
   const cleared=new Set(session.state.clearedPanelIds||[]);
   for(const m of records){
    const id=m.data.message_id;if(id===current?.data.message_id||cleared.has(id))continue;
@@ -51,6 +54,7 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
    if(ok(await send('editMessageReplyMarkup',{chat_id:session.state.telegramChatId,message_id:id,reply_markup:{inline_keyboard:[]}})))cleared.add(id);
   }
   if(!current){
+   await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100)})]);
    await dispatch.retryPanel(item);
    return {ok:false,retryable:true};
   }

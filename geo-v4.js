@@ -126,7 +126,7 @@ export function geoViewV4(session,report,job,base,token,metrics,progress,now=Dat
  }
  if(stage==='chatgpt_info')labels=['Оцінити ChatGPT Ads для мене','Чекліст перед запуском реклами','Розібрати мій GEO-звіт'];
  if(stage==='followup')labels=['Розібрати шлях до заявки','Послуги під мою задачу','Повернутись до GEO-розбору'];
- if(stage==='calc_open'){text='Відкрийте калькулятор за посиланням нижче. Автоматичну GEO-серію призупинено, щоб вона не переривала розрахунок. До інших можливостей можна перейти кнопкою.';labels=['Посилання на калькулятор нижче','Пропустити й переглянути далі','Повернутись до попереднього кроку'];}
+ if(stage==='calc_open'){text='🔮 Отримайте прогноз Google Ads для свого бізнесу: орієнтир бюджету, можливої кількості й вартості звернень та початкову стратегію.\n\nНатисніть «Розрахувати бюджет і звернення». Або можете оцінити ChatGPT Ads чи розібрати свій GEO-звіт.';labels=['Розрахувати бюджет і звернення','Дізнатися про ChatGPT Ads','Розібрати мій GEO-звіт'];}
  if(['custom','needfree','requestfree'].includes(stage))labels=['Повернутись до попереднього кроку','Усі можливості','Завершити перегляд'];
  if(['accepted','request_ok'].includes(stage))labels=['Мій AI-звіт','Запит уже збережено','Чекаю на менеджера'];
  if(stage==='closed')labels=['Повернутись до AI-звіту','Усі можливості','Залишити повідомлення зупиненими'];
@@ -135,7 +135,7 @@ export function geoViewV4(session,report,job,base,token,metrics,progress,now=Dat
  if(['chatgpt','chatgpt_info'].includes(stage))image='https://topmarketing.com.ua/__l5e/assets-v1/370225c8-f26b-4f4b-b838-4fcee2a0a264/chatgpt-nurture-v2-step2-pilot-2026-11-04.png';
  if(stage==='followup')image=fm+'checklist.jpg';
  const page=`${base}/geo/${token}`;
-const appendix=stage==='calc_open'?'\n\n<a href="https://top-marketing-kpi-forecast.onrender.com/kpi-calculator/">Відкрити калькулятор</a>':s.resultNotice&&job?.status==='ready'?`\n\n<a href="${page}/audit">Відповіді AI, конкуренти та джерела</a>`:'';
+const appendix=stage==='calc_open'?`\n\n<a href="${page}/material/forecast">Розрахувати бюджет і звернення</a>`:s.resultNotice&&job?.status==='ready'?`\n\n<a href="${page}/audit">Відповіді AI, конкуренти та джерела</a>`:'';
  if(!/^[\p{Emoji_Presentation}]/u.test(text))text='💡 '+text;
  // Keep valid HTML entities and UTF-16 surrogate pairs at Telegram's limit.
  let caption='';for(const char of text){const next=escape(char);if(caption.length+next.length+appendix.length>1010)break;caption+=next;}
