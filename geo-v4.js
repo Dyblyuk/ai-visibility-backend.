@@ -72,7 +72,7 @@ export async function advanceGeoV4({store,token,subject,report,choice,answer,rev
  if(!action||action==='status')return session;
  if(action.startsWith('service:')) {
   const old=await store.job(token);
-  if(old){s.service=old.data.service;enter(s,terminal.has(old.status)?'offer':'audit',now);}
+  if(old){s.service=old.data.service;enter(s,terminal.has(old.status)?'offer':'audit',now);s.resultNotice=terminal.has(old.status);}
   else {s.service=action.slice(8);s.auditConfirmed=true;enter(s,'audit',now);}
  } else if(action.startsWith('need:')) {s.answers.goal=action.slice(5);enter(s,'offer',now);}
  else if(action.startsWith('request:')) {s.topic=action.slice(8);s.paused=false;enter(s,'request',now);}
