@@ -2,8 +2,9 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {dueGeoNotice,marketingAllowed} from './geo-v4.js';
 const hash=s=>createHash('sha256').update(String(s)).digest('hex');
 const done=new Set(['ready','failed','interrupted','limit_reached']);
+const enabled=(key,state)=>process.env[key]==='true'||(process.env[key]==='owner'&&state?.isTest===true);
 export class GeoDispatch {
- constructor(store,{clock=Date.now,base=process.env.RENDER_EXTERNAL_URL,panelEnabled=()=>process.env.GEO_PANEL_SYNC_ENABLED==='true',pdfEnabled=()=>process.env.GEO_AUDIT_PDF_ENABLED==='true'}={}){this.store=store;this.db=store.db;this.clock=clock;this.base=base;this.panelEnabled=panelEnabled;this.pdfEnabled=pdfEnabled;}
+ constructor(store,{clock=Date.now,base=process.env.RENDER_EXTERNAL_URL,panelEnabled=s=>enabled('GEO_PANEL_SYNC_ENABLED',s),pdfEnabled=s=>enabled('GEO_AUDIT_PDF_ENABLED',s)}={}){this.store=store;this.db=store.db;this.clock=clock;this.base=base;this.panelEnabled=panelEnabled;this.pdfEnabled=pdfEnabled;}
  async init(){await this.db.query(`CREATE TABLE IF NOT EXISTS geo_dispatch (
   id TEXT PRIMARY KEY,token TEXT NOT NULL REFERENCES ai_visibility_reports(token),subject TEXT NOT NULL,
   revision INTEGER NOT NULL,kind TEXT NOT NULL,payload JSONB NOT NULL,status TEXT NOT NULL DEFAULT 'queued',

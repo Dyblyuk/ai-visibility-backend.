@@ -4,12 +4,12 @@ import {geoView} from './geo-funnel.js';
 const flow='6b0d7e7963744437a507da1a';
 const strip=v=>String(v||'').replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const ok=r=>r?.ok===true||/message is not modified/i.test(r?.description||'');
-export function geoPanelMessages(messages,{token,contactId,base}) {
+export function geoPanelMessages(messages,{token,contactId,base,allReports=false}) {
  const origin=new URL(base).origin;
  return (Array.isArray(messages)?messages:[]).slice(0,100).filter(m=>{
   if(m.contact_id!==contactId||m.chain_id!==flow||m.direction!==2||!m.data?.photo||!Number.isSafeInteger(m.data?.message_id))return false;
   return (m.data.reply_markup?.inline_keyboard||[]).flat().some(b=>{
-   try{const u=new URL(b.web_app?.url||b.url);return u.origin===origin&&u.pathname===`/geo/${token}`;}catch{return false;}
+   try{const u=new URL(b.web_app?.url||b.url);return u.origin===origin&&(u.pathname===`/geo/${token}`||(allReports&&/^\/geo\/[a-zA-Z0-9_-]{10,128}$/.test(u.pathname)));}catch{return false;}
   });
  }).sort((a,b)=>b.data.message_id-a.data.message_id);
 }
@@ -37,12 +37,13 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   if(item.payload.kind==='progress'&&session.state.stage!=='audit')return {ok:false,stale:true};
   if(!identity){const r=await send('getMe',{});if(r?.ok&&String(r.result?.username).toLowerCase()==='topmarketingsbot')identity=r.result;}
   if(!identity){await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'bot_identity_not_verified'};}
-  const records=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base});
+  const ownRecords=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base});
+  const records=session.state.stage==='audit'?geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,allReports:true}):ownRecords;
   const job=await store.job(item.token),report=await reportStore.get(item.token);
   if(!report)return {ok:false};
   const view=geoView(session,report,job,base,item.token,'bot');
   const prefix=strip(view.geoCaption).slice(0,24);
-  const current=records.find(m=>session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix));
+  const current=ownRecords.find(m=>session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix));
   const cleared=new Set(session.state.clearedPanelIds||[]);
   for(const m of records){
    const id=m.data.message_id;if(id===current?.data.message_id||cleared.has(id))continue;

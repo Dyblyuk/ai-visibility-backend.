@@ -7,7 +7,7 @@ const escape=v=>String(v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 const terminal=new Set(['ready','failed','interrupted','limit_reached']);
 export const offers=['forecast','chatgpt','followup','tasks'];
 export function initialGeoV4(services,now=Date.now()) {
- return {version:4,stage:'basic',services,answers:{},stopped:false,paused:false,startedAt:new Date(now).toISOString(),stepAt:now,stepId:0,seen:[],reminded:[],autoCount:0};
+ return {version:4,stage:'basic',services,answers:{},stopped:false,paused:false,pdfDelivered:false,startedAt:new Date(now).toISOString(),stepAt:now,stepId:0,seen:[],reminded:[],autoCount:0};
 }
 const moves={
  basic:['service','need','forecast'],custom:['service','menu','closed'],
@@ -73,7 +73,7 @@ export async function advanceGeoV4({store,token,subject,report,choice,answer,rev
  if(!s.managerRequested&&!s.stopped)s.paused=false;
  if(action.startsWith('service:')) {
   const old=await store.job(token);
-  if(old){s.service=old.data.service;const needsPdf=old.status==='ready'&&!s.pdfDelivered;enter(s,needsPdf||!terminal.has(old.status)?'audit':'offer',now);s.resultNotice=terminal.has(old.status)&&!needsPdf;}
+  if(old){s.service=old.data.service;const needsPdf=old.status==='ready';if(needsPdf)s.pdfDelivered=false;enter(s,needsPdf||!terminal.has(old.status)?'audit':'offer',now);s.resultNotice=terminal.has(old.status)&&!needsPdf;}
   else {s.service=action.slice(8);s.auditConfirmed=true;enter(s,'audit',now);}
  } else if(action.startsWith('need:')) {s.answers.goal=action.slice(5);enter(s,'offer',now);}
  else if(action.startsWith('request:')) {s.topic=action.slice(8);s.paused=false;enter(s,'request',now);}
