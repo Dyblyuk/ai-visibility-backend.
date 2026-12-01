@@ -1594,7 +1594,7 @@ app.get('/geo/:token/material/:key',async(req,res)=>{
   const {rows}=await reportStore.db.query('SELECT subject FROM geo_funnel_sessions WHERE token=$1',[req.params.token]);
   const active=await reportStore.db.query(`SELECT token FROM geo_funnel_sessions WHERE subject=$1 AND state->>'stage'='audit' AND COALESCE(state->>'pdfDelivered','false')<>'true' ORDER BY updated_at DESC LIMIT 1`,[rows[0].subject]);
   if(active.rows[0])return res.redirect(303,`/geo/${active.rows[0].token}`);
-  const patch={...(req.params.key==='forecast'?{paused:true,openedForecastAt:Date.now()}:{openedChatgptAt:Date.now()}),seen:[...new Set([...(data.session.state.seen||[]),req.params.key==='forecast'?'forecast':'chatgpt'])]};
+  const patch={...(req.params.key==='forecast'?{paused:true,openedForecastAt:Date.now()}:{openedChatgptAt:Date.now(),stepAt:Date.now()}),seen:[...new Set([...(data.session.state.seen||[]),req.params.key==='forecast'?'forecast':'chatgpt'])]};
   await reportStore.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND revision=$2 AND state->>'stage'<>'audit'`,[req.params.token,data.session.revision,JSON.stringify(patch)]);
   res.redirect(302,resources[req.params.key]);
  }catch{res.status(503).type('text').send('Матеріал тимчасово недоступний. Спробуйте ще раз.');}
@@ -1761,3 +1761,4 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if(geoDispatchWorker){const timer=setInterval(()=>{void geoDispatchWorker().catch(()=>console.warn('GEO Make dispatch unavailable'));},5000);timer.unref();}
   app.listen(PORT, () => console.log(`AI-Visibility backend running on http://localhost:${PORT}`));
 }
+

@@ -1,88 +1,117 @@
-# GEO value funnel
+# GEO conversation v5 — short funnel, 2026-12-01
 
-The current three-page basic report retains the knowledge responses, five-query matrix,
-competitor quotes and three priorities. Added percentage, scenario count and response
-coverage derive from the same validated results and add no AI requests.
+The basic three-page PDF is unchanged: brand knowledge, recommendation matrix,
+competitors and priorities remain. Recommendation rate is a sample proportion,
+not population brand awareness. Missing provider responses remain coverage gaps.
 
-The funnel state is shared by `/api/geo-funnel` (authenticated SendPulse API blocks)
-and the private `/geo/:reportToken` Telegram in-app page. The bot creates the session;
-a public report link alone cannot create an expanded scan. PDF delivery is bound to
-one Telegram recipient. Repeated starts resume the same state.
+## Current journey
 
-## Journey
+| Event | Visible next action | Timing |
+|---|---|---|
+| Basic PDF delivered | One guide card: service analysis / discuss task | Immediately |
+| Discuss task | GEO/SEO / marketing performance / other | Immediately |
+| Topic selected | Existing CRM card receives the topic; manager confirmation | Immediately, no extra questionnaire |
+| Other topic | One free-text answer then manager confirmation | Immediately |
+| Service analysis | Two detected directions + custom service | Immediately |
+| Selected or typed service | No buttons; real progress and typing | About 2–3 minutes, depends on AI responses |
+| Completed audit | PDF file, then one audit/strategy CTA | Only after Telegram confirms the file |
+| No action on an offer for 10 minutes | Direct ChatGPT Ads offer | Relative to the current step |
+| Still no action for another 10 minutes | Direct forecast/calculator URL | Then the GEO series ends |
+| Started question left unanswered | One contextual reminder | +5 minutes, at most one per conversation |
 
-1. Basic PDF and evidence.
-2. Select one service, or tap Other and type its name in the chat. Selection starts one durable scan immediately; no WebApp confirmation is required.
-3. Three unbranded questions to ChatGPT, Claude, Gemini and Perplexity. The bot acknowledges the start, then edits one progress photo with completed-query counts and actual elapsed time. That photo becomes the final result automatically. The in-app page also shows an elapsed timer and progress bar.
-4. Business goal, SEO status, implementation team.
-5. Personalized three-step plan, with evidence and explicit verification limits.
-6. Request a discussion with Vitalii or a GEO proposal; confirm the final request in the private in-app page. No automatic appointment.
+The four reminder variants cover service selection, custom service, task selection
+and custom task. Each explains why answering is useful. They are alternatives,
+not four messages sent to the same person. There are three commercial next steps:
+audit/strategy, ChatGPT Ads evaluation, forecast. There is no services catalogue,
+"other opportunities" submenu, checklist, day-later follow-up or forced survey.
 
-`stop` pauses the current series and retains report access. Opening a stopped session
-does not resume it. No legacy subscriber broadcast is part of this change.
+Manager handoff, stop/unsubscribe, provider pause and active analysis suppress
+marketing. At most three automatic messages (one contextual reminder and two
+alternative offers) in 120 minutes on the same Kyiv calendar day, before 21:00.
+After a delayed wake-up only the next relevant message is eligible, never a burst.
+The intervals are a starting hypothesis, not an experimentally established optimum.
 
-## Configuration
+Opening the forecast URL pauses GEO marketing. The existing forecast page and its
+PDF-to-the-same-bot delivery are reused; no extra GEO resume or cross-product
+prefill is claimed. Opening the ChatGPT pilot restarts the quiet interval so that
+reading the material is not treated as continued silence. Ads availability is
+checked for the business and geography; no guaranteed results are promised.
 
-- `GEO_FUNNEL_ENABLED=true`: enable only after the new SendPulse copy is tested.
-- `GEO_TEST_TELEGRAM_IDS`: owner test contacts, excluded from CRM and ad conversions.
-- `GEO_MAX_AUDITS_PER_DAY=10`: global paid-scan cap, one audit per original report.
-- `GEO_CRM_CONTEXT_WEBHOOK`, `GEO_CRM_CONTEXT_SECRET`: authenticated Make endpoint.
-- Optional `OTTERLY_API_KEY`, `OTTERLY_WORKSPACE_ID`: read existing monitoring.
+## Implementation
 
-Each expanded scan uses at most one query-planning call, 12 provider responses and
-three evidence-extraction calls. The worker never retries an interrupted paid scan
-silently. Missing responses are excluded from the recommendation denominator and
-remain visible as coverage gaps. Claude's search mode remains explicit in evidence.
+`GEO_FUNNEL_VERSION=4` remains the storage/transport selector. New sessions have
+`flowVersion:5`; `geo-short.js` owns their state, copy and timing. Existing unstopped
+v4 sessions switch on their next non-status interaction; stale legacy choices only
+show the new start. Stopped/manager sessions do not resume. Existing audits finish
+before migration. No old subscribers are enrolled in a new historical broadcast.
 
-The optional Otterly adapter reads matching existing domain/service monitoring for
-seven calendar days. It never creates prompts, recurring subscriptions or audits.
-Its mentions/citations remain separate from validated recommendation scores. Missing
-keys or monitoring are labeled; no result is fabricated. The connected ChatGPT
-plugin does not supply the backend's server API key.
+Make scenario `10266738` is the event-driven dispatcher with three branches:
+SendPulse card, panel edit, audit PDF. The backend schedules real events; Make has
+no empty polling or Sleep modules. `short:offer` / `short:reminder` event identities
+cannot be blocked by obsolete events at the same revision. Claim revalidates the
+current step, elapsed time, recipient token and subscription immediately before send.
 
-## CRM
+The existing native SendPulse flow `6b0d7e7963744437a507da1a` supplies callbacks and
+free text. A Make-authorized one-use server relay replaces its keyboard with the
+current 0/1/2/3 actions and clears earlier cards. No SendPulse editor or Telegram
+webhook change is used. The native fixed layout can briefly appear before the
+relay edit (normally a few seconds); the server ignores all audit actions from the
+moment the audit begins. This is not an atomic native SendPulse layout change.
 
-The existing initial lead intake and owner assignment are preserved. Context after
-service selection and plan completion, and explicit consultation/proposal requests,
-are stored in a durable outbox. Make looks up an exact phone match and adds a note to
-that existing card. It never creates a new card. Confirmed JSON `{ok:true,crm_id}` is
-required before marking delivered. An initial CRM card that has not appeared yet is looked up again at one-minute intervals, at most five attempts, without creating another lead. Ambiguous mutation failures become `needs_review` rather
-than duplicate comments. Requests remain durable for reconciliation.
+An edited waiting card is recognized by its persisted Telegram message id even
+after its WebApp button is removed. Progress updates about every 30 seconds reuse
+that card. Each Make-authorized progress event starts/refreshes a bounded server
+heartbeat: Telegram typing every four seconds, stopping when the audit/PDF state
+or revision changes. The bot identity is verified as `TopMarketingsbot` first.
+No four-second Make runs or second Telegram connection are added.
 
-## Release / rollback
+## PDF and lead integrity
 
-Keep the original SendPulse flow `6b0954b61d2fcbf006071e57` as rollback.
-New copy: `6b0d7e7963744437a507da1a`. Switch `SENDPULSE_FLOW_ID` only after an
-end-to-end test on the owner's contact. Never replace Telegram's SendPulse webhook.
-Disable `GEO_FUNNEL_ENABLED` and restore the old flow ID to stop new entries;
-stored reports and the additive database tables remain intact.
+One durable paid audit per original report, global daily budget and no automatic
+replay of interrupted AI requests. Audit PDF is cached separately from the basic
+PDF in `geo_funnel_jobs.pdf`. A successful Telegram `sendDocument` message id is
+required before the strategy card. Ambiguous file sends become `needs_review` and
+are not automatically replayed. Failed audits explicitly retain the basic report;
+they never claim that a new PDF exists.
 
-Validation: `npm test`, including real Express HTTP handlers against PGlite,
-authenticated recipient checks, stale revisions, restart persistence, paid-scan
-idempotency, local geography, stop behavior, escaped content, cross-origin writes,
-and ambiguous CRM delivery. Progress notifications use the existing Telegram bot token and preserve the SendPulse webhook. They stop on opt-out, edit a persisted message ID across restarts, and never repeat an ambiguous initial send. No Make polling is added.
+A manager request writes one durable consultation outbox entry with site, phone,
+topic, goal and selected service. Existing Make CRM integration updates the initial
+Keepin card rather than making a second lead. Meetings require time coordination.
+Owner QA uses the allow-listed chat and `isTest`, excluding CRM and conversions.
 
-# GEO v4 — Make-only conversation (2026-12-01)
+## Validation and rollout
 
-## Service audit: locked panel and PDF (2026-12-01 update)
+Run `node --test --test-concurrency=2 test/*.test.js`. Coverage includes both task
+branches, custom service, paid-scan deduplication, stale messages, paused/opt-out
+recipients, three-message timing cap, ordered Ads/forecast offers, PDF receipt,
+keyboard cleanup and typing stop. Owner QA scenario `10266840` remains inactive
+outside tests. Never publish credentials or recipient bearer tokens in this repo.
 
-Make scenario 10266738 has three delivery branches: normal SendPulse cards, panel edits, and service PDFs. `GEO_PANEL_SYNC_ENABLED` enables removal of the previous inline keyboards and a waiting message with no buttons. The same photo is updated about every 30 seconds. Make calls a one-use backend relay; the existing Telegram token stays on the server and its bot identity must be `TopMarketingsbot` before any edit. No Telegram webhook or SendPulse editor is changed. Late or repeated clicks stay inert on the server while the audit or PDF delivery is pending.
+Rollback: revert the v5 commit while preserving the database and cached reports;
+remove `GEO_DISPATCH_WEBHOOK` to halt proactive events if necessary. Do not replay
+ambiguous delivery attempts or restore historical subscriber broadcasts.
 
-`GEO_AUDIT_PDF_ENABLED` delivers the completed audit from `/geo/:token/audit.pdf`. The three-page service PDF is cached in `geo_funnel_jobs.pdf`, separately from the basic PDF. It covers three queries, four AI systems, recommendation counts, coverage, competitors and priorities. Brand knowledge is explicitly not re-assessed. A Make-triggered sendDocument must return a Telegram message id before the state advances to the review offer. Ambiguous sends require review and are not replayed automatically.
+## Research used for the initial design
 
-Forecast and ChatGPT Ads cards explain their concrete use and show named actions. The forecast button opens the calculator directly through a private material link; that click suspends GEO marketing. ChatGPT Ads links to the approved pilot document. These links cannot open another offer during an active GEO audit. Site/contact prefill into the calculator remains separate work.
+- Jakob Nielsen, **Progressive Disclosure** (NN/g): show the few important choices
+  first and expose specialized actions on request.
+  https://www.nngroup.com/articles/progressive-disclosure/
+- Stanford Behavior Design Lab, **Fogg Behavior Model**: motivation, ability and a
+  prompt must come together. Increasing prompt volume alone is not the model.
+  https://behaviordesign.stanford.edu/resources/fogg-behavior-model
+- Intercom, **User onboarding strategies that work — and mistakes to avoid**:
+  contextual follow-up should depend on actions/inaction, not just elapsed signup
+  time. These are product onboarding lessons, not a Telegram ten-minute experiment.
+  https://www.intercom.com/blog/strategies-for-onboarding-new-users
+- SendPulse, **Use chatbot builder elements**: response capture, pause, typing,
+  filters and flow controls. This documents mechanics, not optimal conversion timing.
+  https://sendpulse.com/knowledge-base/chatbot/flow-elements
+- SendPulse Ukraine, **From Telegram Club to Scaled Business** (public case webinar):
+  relevant implementation material on Telegram automation and segmentation. Its
+  reported club revenue is not a qualified-lead benchmark for an agency funnel.
+  https://www.youtube.com/watch?v=Mu85n9pQz1A
 
-The older native-flow limitations below describe the pre-update fallback when these switches are off.
-
-`GEO_FUNNEL_VERSION=4` selects the updated conversation for new report sessions. Existing sessions keep their previous state and are not enrolled in a historical broadcast. `GEO_V4_TEST_CHAT_IDS` enables the protected `ownerTestReset` request for explicitly allow-listed QA recipients only. Tests do not write to CRM.
-
-The existing SendPulse flow `6b0d7e7963744437a507da1a` remains the native entry. Its three dynamic buttons page longer menus, so all business needs remain available. The basic PDF and recipient guard stay unchanged. New conversations start with a short report guide; custom service input launches one durable audit. During the audit every transition is ignored, including the native stop button. The completed audit leads directly to the GEO review/proposal; the old SEO/team questionnaire and browser confirmation are not used in v4.
-
-Manual choices advance immediately. Silence creates one reminder at +3 minutes and a different unseen offer at +10 minutes: forecast, ChatGPT Ads, practical checklist, then services by need. `geo_dispatch` persists the event and revision. The backend wakes Make only for an actual event; Make does not poll or sleep. Make checks the SendPulse subscription/pause, asks the backend to claim the still-current event, then starts the existing flow at its open-state API block. Claims are single-use. Ambiguous sends are not automatically replayed. All proactive marketing stops after 10 messages, 120 minutes, the same calendar day or 21:00 Kyiv. No next-day catch-up is queued. Manager requests, opt-out and actual audit processing suppress marketing.
-
-Make scenario: `10266738`. Set `GEO_DISPATCH_WEBHOOK` privately in Render. Owner QA: `10266840`. Keep the SendPulse HTTP credential in Make; no SendPulse tokens or personal contacts belong in Git.
-
-Known native-flow limits without the SendPulse editor: its fixed WebApp/stop rows cannot be hidden through the public API; audit clicks are inert rather than visually disabled. The Make Telegram connection currently belongs to the separate Sales bot, so it must not be used to edit this bot's messages. The calculator opens the working Forecast URL and suspends GEO marketing; cross-product prefill/history and automated resume after a Forecast result require a separate authenticated handoff and are not claimed as implemented here. Generic callback buttons in old SendPulse messages use the contact's current revision, so users should continue from the latest card.
-
-Rollback: set `GEO_FUNNEL_VERSION=1` for new entries and unset `GEO_DISPATCH_WEBHOOK` to stop the new dispatcher. Existing reports, paid audit jobs, CRM records and source conversion attribution remain stored.
-
+Assess success by qualified manager requests and held meetings per 100 delivered
+reports. Supporting metrics: task/service completion, confirmed deep PDF delivery,
+Ads requests, forecast opens, unsubscribe/block rate. The current state/dispatch
+records support implementation QA; joined CRM meeting reporting is separate work.

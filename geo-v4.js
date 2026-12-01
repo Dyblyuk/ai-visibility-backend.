@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {buildReportInsights} from './report-insights.js';
+import {advanceGeoShort,geoShortView,dueShortNotice,shortMarketingAllowed,migrateGeoShort} from './geo-short.js';
 
 const content=JSON.parse(fs.readFileSync(new URL('./geo-content.json',import.meta.url),'utf8'));
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim().slice(0,160);
@@ -7,7 +8,7 @@ const escape=v=>String(v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 const terminal=new Set(['ready','failed','interrupted','limit_reached']);
 export const offers=['forecast','chatgpt','followup','tasks'];
 export function initialGeoV4(services,now=Date.now()) {
- return {version:4,stage:'basic',services,answers:{},stopped:false,paused:false,pdfDelivered:false,startedAt:new Date(now).toISOString(),stepAt:now,stepId:0,seen:[],reminded:[],autoCount:0};
+ return {version:4,flowVersion:5,stage:'basic',services,answers:{},managerRequested:false,requestKind:null,topic:null,stopped:false,paused:false,pdfDelivered:false,startedAt:new Date(now).toISOString(),stepAt:now,stepId:0,seen:[],reminded:[],autoCount:0};
 }
 const moves={
  basic:['service','need','forecast'],custom:['service','menu','closed'],
@@ -35,6 +36,7 @@ function enter(s,stage,now){s.stage=stage;s.stepAt=now;s.stepId++;s.notice=null;
 function remember(s){if(!['audit','accepted','request_ok','closed'].includes(s.stage))s.previous={stage:s.stage,topic:s.topic,answers:structuredClone(s.answers)};}
 export function nextOffer(s){return offers.find(x=>!s.seen.includes(x));}
 export function marketingAllowed(s,now=Date.now()) {
+ if(s.flowVersion===5)return shortMarketingAllowed(s,now);
  if(s.stopped||s.paused||['audit','accepted','request_ok','closed','calc_open','calc_wait'].includes(s.stage))return false;
  const start=new Date(s.startedAt).getTime();
  if(!Number.isFinite(start)||now-start>=120*60000||s.autoCount>=10)return false;
@@ -43,20 +45,22 @@ export function marketingAllowed(s,now=Date.now()) {
  return p.year+p.month+p.day===q.year+q.month+q.day&&Number(p.hour)<21;
 }
 export function dueGeoNotice(s,now=Date.now()) {
- if(!marketingAllowed(s,now))return null;
- const elapsed=now-s.stepAt;
- // Do not replay both missed messages after a restart or delayed delivery.
- if(elapsed>=10*60000){const stage=nextOffer(s);return stage?{kind:'offer',stage}:null;}
- if(elapsed>=3*60000&&!s.reminded.includes(s.stepId))return {kind:'reminder',stage:s.stage};
+ if(s.flowVersion===5)return dueShortNotice(s,now);
+ // Existing conversations are not enrolled in a new historical broadcast.
  return null;
 }
 export async function advanceGeoV4({store,token,subject,report,choice,answer,revision,now=store.clock?.()??Date.now()}) {
  let session=await store.get(token,subject);
  if(!session)throw Error('Recipient mismatch');
  const job=await store.job(token);
+ if(session.state.flowVersion===5)return advanceGeoShort({store,token,subject,report,choice,answer,revision,now,session,job});
  // The paid check is atomic from the user's point of view. Every old button,
  // including the fixed native stop button, is inert while it is running.
  if(session.state.stage==='audit'&&(!terminal.has(job?.status)||(job?.status==='ready'&&!session.state.pdfDelivered)))return session;
+ if(choice!=='status'&&!session.state.stopped&&!session.state.managerRequested){
+  const state=migrateGeoShort(session.state,job,now);
+  return await store.save(token,subject,session.revision,state)||store.get(token,subject);
+ }
  if(choice==='open'||choice==='status')return session;
  if(Number(revision)!==session.revision)return session;
  const s=structuredClone(session.state),text=clean(answer);
@@ -91,6 +95,7 @@ export async function advanceGeoV4({store,token,subject,report,choice,answer,rev
 const images={basic:'report',service:'service',custom:'service',need:'plan',need_more:'plan',needfree:'plan',audit:'audit',offer:'consultation',accepted:'consultation',request_ok:'consultation',request:'consultation',requestfree:'consultation'};
 const fm='https://fm.sendpul.se/911733bad820ff33b9a9ebba2d4a2ffe9513477/KPI%20Forecast/';
 export function geoViewV4(session,report,job,base,token,metrics,progress,now=Date.now()) {
+ if(session.state.flowVersion===5)return geoShortView(session,report,job,base,token,metrics,progress,now);
  const s=session.state,stage=s.stage,reminder=s.notice==='reminder';
  const reminderKey=stage.startsWith('svc_')?'r_svc':({calc_open:'r_calc',need_more:'r_need',tasks_more:'r_tasks',menu_more:'r_menu'}[stage]||'r_'+stage);
  let record=content[reminder?reminderKey:stage]||content[stage]||content.basic;
@@ -141,3 +146,4 @@ const appendix=stage==='calc_open'?`\n\n<a href="${page}/material/forecast">Ро
  let caption='';for(const char of text){const next=escape(char);if(caption.length+next.length+appendix.length>1010)break;caption+=next;}
  return {ok:true,geoCaption:caption+appendix,geoImageUrl:image,geoStep:stage,geoChoice1:clean(labels[0]||'Аналіз готується').slice(0,50),geoChoice2:clean(labels[1]||'Дочекайтеся PDF').slice(0,50),geoChoice3:clean(labels[2]||'Результат надійде автоматично').slice(0,50),geoHasChoices:stage!=='audit',geoRevision:session.revision,geoPageUrl:page,geoAuditUrl:page+'/audit',geoPdfUrl:page+'/audit.pdf',geoPlanUrl:page+'/plan',geoStopped:s.stopped?'yes':'no',geoJobStatus:job?.status||'none',geoProgress:progress,geoJobCreatedAt:job?.created_at||null,geoNotificationSent:job?.notification?.terminal===true,basicMetrics:metrics};
 }
+

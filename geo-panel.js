@@ -4,10 +4,11 @@ import {geoView} from './geo-funnel.js';
 const flow='6b0d7e7963744437a507da1a';
 const strip=v=>String(v||'').replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const ok=r=>r?.ok===true||/message is not modified/i.test(r?.description||'');
-export function geoPanelMessages(messages,{token,contactId,base,allReports=false}) {
+export function geoPanelMessages(messages,{token,contactId,base,allReports=false,knownMessageIds=[]}) {
  const origin=new URL(base).origin;
  return (Array.isArray(messages)?messages:[]).slice(0,100).filter(m=>{
   if(m.contact_id!==contactId||m.chain_id!==flow||m.direction!==2||!m.data?.photo||!Number.isSafeInteger(m.data?.message_id))return false;
+  if(knownMessageIds.includes(m.data.message_id))return true;
   return (m.data.reply_markup?.inline_keyboard||[]).flat().some(b=>{
    try{const u=new URL(b.web_app?.url||b.url);return u.origin===origin&&(u.pathname===`/geo/${token}`||(allReports&&/^\/geo\/[a-zA-Z0-9_-]{10,128}$/.test(u.pathname)));}catch{return false;}
   });
@@ -17,6 +18,7 @@ export function geoPanelKeyboard(view,source,base,token) {
  if(view.geoStep==='audit')return {inline_keyboard:[]};
  const native=(source.data.reply_markup?.inline_keyboard||[]).flat().filter(b=>b.callback_data).slice(0,3).map((b,i)=>({text:view['geoChoice'+(i+1)],callback_data:b.callback_data}));
  if(native.length!==3)throw Error('Native action buttons are unavailable');
+ if(view.geoFlowVersion===5)return {inline_keyboard:(view.geoActions||[]).map(a=>[a.url?{text:a.text,url:a.url}:{...native[a.choice-1],text:a.text}])};
  const forecast={text:'Розрахувати бюджет і звернення',url:`${base}/geo/${token}/material/forecast`};
  const chatgpt={text:'Переглянути умови ChatGPT Ads',url:`${base}/geo/${token}/material/chatgpt`};
  if(view.geoStep==='forecast')return {inline_keyboard:[[forecast],[native[1]],[native[2]]]};
@@ -29,6 +31,7 @@ export function geoPanelKeyboard(view,source,base,token) {
 }
 export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=Date.now}) {
  let identity;
+ const typing=createGeoTypingPulse({store,send,clock});
  return async({dispatch_id,capability,messages})=>{
   const item=await dispatch.find(dispatch_id,capability);
   if(!item||item.status!=='claimed'||!['panel','progress'].includes(item.payload.kind))return {ok:false};
@@ -37,8 +40,9 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   if(item.payload.kind==='progress'&&session.state.stage!=='audit')return {ok:false,stale:true};
   if(!identity){const r=await send('getMe',{});if(r?.ok&&String(r.result?.username).toLowerCase()==='topmarketingsbot')identity=r.result;}
   if(!identity){await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'bot_identity_not_verified'};}
-  const ownRecords=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base});
-  const records=session.state.stage==='audit'?geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,allReports:true}):ownRecords;
+  const knownMessageIds=[session.state.telegramPanelId,...(session.state.clearedPanelIds||[])].filter(Number.isSafeInteger);
+  const ownRecords=geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,knownMessageIds});
+  const records=session.state.stage==='audit'?geoPanelMessages(messages,{token:item.token,contactId:session.state.sendpulseContactId,base,allReports:true,knownMessageIds}):ownRecords;
   const job=await store.job(item.token),report=await reportStore.get(item.token);
   if(!report)return {ok:false};
   const view=geoView(session,report,job,base,item.token,'bot');
@@ -62,11 +66,28 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   const reply_markup=geoPanelKeyboard(view,current,base,item.token);
   const result=await send('editMessageCaption',{chat_id:session.state.telegramChatId,message_id:current.data.message_id,caption:view.geoCaption,parse_mode:'HTML',reply_markup});
   if(!ok(result)){await dispatch.retryPanel(item);return {ok:false,retryable:true};}
-  if(session.state.stage==='audit')await send('sendChatAction',{chat_id:session.state.telegramChatId,action:'typing'});
+  if(session.state.stage==='audit')await typing.start({token:item.token,subject:item.subject,chatId:session.state.telegramChatId,revision:item.revision});
   await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100),telegramPanelId:current.data.message_id,telegramPanelRevision:item.revision,panelSyncedAt:clock()})]);
   await dispatch.mark(item.id,'delivered');
   return {ok:true,messageId:current.data.message_id,buttons:reply_markup.inline_keyboard.length};
  };
+}
+// Telegram clears the typing state after ~5 seconds. Make authorizes this short
+// pulse once per real progress event; no four-second Make polling is needed.
+export function createGeoTypingPulse({store,send,clock=Date.now,schedule=setTimeout,cancel=clearTimeout}){
+ const active=new Map();
+ const stop=key=>{const old=active.get(key);if(old?.timer)cancel(old.timer);active.delete(key);};
+ const tick=async(key,pulse)=>{
+  if(active.get(key)!==pulse)return;
+  try{
+   const session=await store.get(pulse.token,pulse.subject);
+   if(clock()>=pulse.until||session?.revision!==pulse.revision||session?.state.stage!=='audit'||session.state.pdfDelivered||session.state.telegramChatId!==pulse.chatId){stop(key);return;}
+   const r=await send('sendChatAction',{chat_id:pulse.chatId,action:'typing'});
+   if(r?.ok!==true){stop(key);return;}
+   pulse.timer=schedule(()=>{void tick(key,pulse);},4000);pulse.timer?.unref?.();
+  }catch{stop(key);}
+ };
+ return {async start(context){const key=context.token+'\0'+context.subject,old=active.get(key);if(old&&old.revision===context.revision){old.until=clock()+40000;return;}stop(key);const pulse={...context,until:clock()+40000};active.set(key,pulse);await tick(key,pulse);},stop:context=>stop(context.token+'\0'+context.subject)};
 }
 export function createGeoAuditSender({dispatch,store,send,ensurePdf,base}){
  return async({dispatch_id,capability})=>{
@@ -86,3 +107,4 @@ export function createGeoAuditSender({dispatch,store,send,ensurePdf,base}){
   }catch{await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'pdf_delivery_not_confirmed'};}
  };
 }
+

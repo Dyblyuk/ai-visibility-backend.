@@ -7,13 +7,16 @@ import {initialGeoV4,dueGeoNotice,marketingAllowed} from '../geo-v4.js';
 import {GeoDispatch,createGeoDispatchWorker} from '../geo-dispatch.js';
 const start=Date.parse('2026-12-01T10:00:00Z');
 const report={brand:'Fixture',website:'https://fixture.example',queryPlan:{services:['Послуга A','Послуга B']},zoneOfInvisibility:[],ts:start};
-test('silence is contextual at 3 minutes, a distinct offer at 10; no delayed bursts, nights or next-day carryover',()=>{
+test('only started questions get a five-minute reminder; ChatGPT then forecast, no bursts or next-day carryover',()=>{
  const s=initialGeoV4(['A'],start);
  assert.equal(dueGeoNotice(s,start+179999),null);
- assert.deepEqual(dueGeoNotice(s,start+180000),{kind:'reminder',stage:'basic'});
+ assert.equal(dueGeoNotice(s,start+300000),null);
+ assert.deepEqual(dueGeoNotice({...s,stage:'custom'},start+300000),{kind:'reminder',stage:'custom'});
  s.reminded.push(0);assert.equal(dueGeoNotice(s,start+240000),null);
- assert.deepEqual(dueGeoNotice(s,start+600000),{kind:'offer',stage:'forecast'});
- assert.deepEqual(dueGeoNotice(s,start+60*60000),{kind:'offer',stage:'forecast'});
+ assert.deepEqual(dueGeoNotice(s,start+600000),{kind:'offer',stage:'chatgpt'});
+ assert.deepEqual(dueGeoNotice(s,start+60*60000),{kind:'offer',stage:'chatgpt'});
+ assert.deepEqual(dueGeoNotice({...s,stage:'chatgpt',seen:['chatgpt']},start+600000),{kind:'offer',stage:'forecast'});
+ assert.equal(dueGeoNotice({...s,stage:'forecast',seen:['chatgpt','forecast']},start+600000),null);
  assert.equal(dueGeoNotice(s,start+120*60000),null);
  assert.equal(marketingAllowed({...s,startedAt:'2026-12-01T18:58:00Z'},Date.parse('2026-12-01T19:01:00Z')),false);
  assert.equal(marketingAllowed({...s,startedAt:'2026-12-01T21:58:00Z'},Date.parse('2026-12-01T22:01:00Z')),false);
@@ -34,14 +37,14 @@ test('custom text starts one paid job, all actions freeze while running, manager
   const dispatch=new GeoDispatch(store,{clock:()=>start+5000});await dispatch.init();await store.bindTelegram(token,'owner','990001');await dispatch.scan();
   const item=(await dispatch.pending())[0];assert.equal(item.kind,'result');
   const sent=await dispatch.claim(item.id,item.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:1,reportToken:token});assert.equal(sent.ok,true);
-  session=await store.get(token,'owner');assert.equal(session.state.stage,'offer');await go('1');assert.equal(session.state.stage,'accepted');assert.equal(session.state.paused,true);
+  session=await store.get(token,'owner');assert.equal(session.state.stage,'offer');await go('1');assert.equal(session.state.stage,'request_ok');assert.equal(session.state.paused,true);
   assert.equal((await store.pending()).filter(r=>r.kind==='consultation').length,1);await go('open');assert.equal((await store.pending()).filter(r=>r.kind==='consultation').length,1);
  }finally{await db.close();}
 });
 test('durable Make dispatch dedupes, rejects forged and stale work, checks provider opt-out and never retries an ambiguous send',async()=>{
  const db=new PGlite();try{
   let now=start;const reports=new PostgresReportStore(db);await reports.init();const store=new GeoStore(db,{version:4,clock:()=>start});await store.init();const token='v4-dispatch-synthetic';await reports.set(token,report);await store.open(token,'owner',report);await store.bindTelegram(token,'owner','990001');
-  const dispatch=new GeoDispatch(store,{clock:()=>now});await dispatch.init();now+=180000;await dispatch.scan();await dispatch.scan();assert.equal((await dispatch.pending()).length,1);
+  const dispatch=new GeoDispatch(store,{clock:()=>now});await dispatch.init();now+=600000;await dispatch.scan();await dispatch.scan();assert.equal((await dispatch.pending()).length,1);
   const first=(await dispatch.pending())[0];assert.equal((await dispatch.prepare(first.id,'forged')).ok,false);
   let calls=0;const worker=createGeoDispatchWorker({dispatch,url:'https://make.example/hook',fetcher:async()=>{calls++;throw Error('timeout')}});await worker();await worker();assert.equal(calls,1);
   let session=await store.get(token,'owner');await advanceGeo({store,token,subject:'owner',report,choice:'2',revision:session.revision});
@@ -51,3 +54,4 @@ test('durable Make dispatch dedupes, rejects forged and stale work, checks provi
   assert.equal((await dispatch.find(item.id,item.payload.capability)).status,'suppressed');
  }finally{await db.close();}
 });
+

@@ -11,6 +11,7 @@ export class GeoDispatch {
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE(token,revision,kind))`);}
  async queue(token,subject,session,notice,uniqueKind=notice.kind){
+  if(session.state.flowVersion===5&&['offer','reminder'].includes(notice.kind)){uniqueKind='short:'+uniqueKind;notice={...notice,flowVersion:5};}
   const id=randomUUID(),capability=randomBytes(32).toString('hex');
   const {rows}=await this.db.query(`INSERT INTO geo_dispatch(id,token,subject,revision,kind,payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING RETURNING id`,[id,token,subject,session.revision,uniqueKind,JSON.stringify({...notice,capability,capabilityHash:hash(capability)})]);
   return rows[0]?.id;
@@ -23,6 +24,7 @@ export class GeoDispatch {
   const item=await this.find(id,capability);if(!item||!['sending','queued'].includes(item.status))return {ok:false};
   const session=await this.store.get(item.token,item.subject);if(!session||session.revision!==item.revision)return {ok:false};
   const service=['result','panel','progress'].includes(item.payload.kind);
+  if(!service&&session.state.flowVersion!==5)return {ok:false};
   if(!service&&!marketingAllowed(session.state,this.clock()))return {ok:false};
   return {ok:true,chatId:session.state.telegramChatId,botId:'6ab386e5289bd2c2e50e2e98'};
  }
@@ -33,15 +35,20 @@ export class GeoDispatch {
   const providerPaused=pausedUntil&&new Date(pausedUntil).getTime()>this.clock();
   if(Number(providerStatus)!==1||providerPaused||!/^[a-f0-9]{24}$/.test(String(contactId))){await this.db.query(`UPDATE geo_dispatch SET status='suppressed',updated_at=NOW() WHERE id=$1 AND status IN ('queued','sending')`,[id]);return {ok:false};}
   const service=['result','panel','progress'].includes(item.payload.kind);
+  const kind=item.payload.kind;
+  if(!service){
+   const due=dueGeoNotice(session.state,this.clock());
+   if(session.state.flowVersion!==5||item.payload.flowVersion!==5||!due||due.kind!==kind||due.stage!==item.payload.stage){await this.mark(id,'obsolete');return {ok:false};}
+  }
   if(!service&&!marketingAllowed(session.state,this.clock()))return {ok:false};
-  if(item.kind==='reminder'&&this.clock()-session.state.stepAt>=10*60000)return {ok:false};
+  if(kind==='reminder'&&this.clock()-session.state.stepAt>=10*60000)return {ok:false};
   const locked=await this.db.query(`UPDATE geo_dispatch SET status='claimed',updated_at=NOW() WHERE id=$1 AND status IN ('queued','sending') RETURNING id`,[id]);if(!locked.rows.length)return {ok:false};
   if(['panel','progress'].includes(item.payload.kind)){
    if(item.payload.kind==='progress'&&session.state.stage!=='audit')return {ok:false};
    await this.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND subject=$2`,[item.token,item.subject,JSON.stringify({sendpulseContactId:contactId})]);
    return {ok:true,deliveryType:'panel',contactId};
   }
-  if(item.kind==='result'){
+  if(kind==='result'){
    const job=await this.store.job(item.token);
    if(job?.status==='ready'&&this.pdfEnabled(session.state)){
     if(session.state.stage!=='audit'||session.state.pdfDelivered)return {ok:false};
@@ -49,12 +56,13 @@ export class GeoDispatch {
    }
   }
   const s=structuredClone(session.state),now=this.clock();
-  if(item.kind==='offer'){
+  if(kind==='offer'){
    if(s.seen.includes(item.payload.stage))return {ok:false};
+   if(['custom','needfree'].includes(s.stage))s.pendingInput=s.stage;
    if(!s.previous)s.previous={stage:s.stage,topic:s.topic,answers:structuredClone(s.answers)};s.stage=item.payload.stage;s.seen.push(s.stage);s.stepAt=now;s.stepId++;s.notice=null;s.resultNotice=false;
-  }else if(item.kind==='reminder'){s.reminded.push(s.stepId);s.notice='reminder';}
+  }else if(kind==='reminder'){s.reminded.push(s.stepId);s.notice='reminder';}
   else {s.stage='offer';s.resultNotice=true;s.stepAt=now;s.stepId++;s.notice=null;}
-  if(item.kind!=='result')s.autoCount++;
+  if(kind!=='result')s.autoCount++;
   s.dispatchId=id;s.sendpulseContactId=contactId;
   const saved=await this.store.save(item.token,item.subject,session.revision,s);if(!saved)return {ok:false};
   return {ok:true,deliveryType:'flow',contactId,flowId:'6b0d7e7963744437a507da1a',blockId:'8b320e9b-ca17-46be-a117-fad3873649fb'};
@@ -94,3 +102,4 @@ export function createGeoDispatchWorker({dispatch,url=process.env.GEO_DISPATCH_W
   }
  }finally{busy=false;}};
 }
+
