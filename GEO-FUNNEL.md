@@ -61,3 +61,17 @@ Validation: `npm test`, including real Express HTTP handlers against PGlite,
 authenticated recipient checks, stale revisions, restart persistence, paid-scan
 idempotency, local geography, stop behavior, escaped content, cross-origin writes,
 and ambiguous CRM delivery. Progress notifications use the existing Telegram bot token and preserve the SendPulse webhook. They stop on opt-out, edit a persisted message ID across restarts, and never repeat an ambiguous initial send. No Make polling is added.
+
+# GEO v4 — Make-only conversation (2026-12-01)
+
+`GEO_FUNNEL_VERSION=4` selects the updated conversation for new report sessions. Existing sessions keep their previous state and are not enrolled in a historical broadcast. `GEO_V4_TEST_CHAT_IDS` enables the protected `ownerTestReset` request for explicitly allow-listed QA recipients only. Tests do not write to CRM.
+
+The existing SendPulse flow `6b0d7e7963744437a507da1a` remains the native entry. Its three dynamic buttons page longer menus, so all business needs remain available. The basic PDF and recipient guard stay unchanged. New conversations start with a short report guide; custom service input launches one durable audit. During the audit every transition is ignored, including the native stop button. The completed audit leads directly to the GEO review/proposal; the old SEO/team questionnaire and browser confirmation are not used in v4.
+
+Manual choices advance immediately. Silence creates one reminder at +3 minutes and a different unseen offer at +10 minutes: forecast, ChatGPT Ads, practical checklist, then services by need. `geo_dispatch` persists the event and revision. The backend wakes Make only for an actual event; Make does not poll or sleep. Make checks the SendPulse subscription/pause, asks the backend to claim the still-current event, then starts the existing flow at its open-state API block. Claims are single-use. Ambiguous sends are not automatically replayed. All proactive marketing stops after 10 messages, 120 minutes, the same calendar day or 21:00 Kyiv. No next-day catch-up is queued. Manager requests, opt-out and actual audit processing suppress marketing.
+
+Make scenario: `10266738`. Set `GEO_DISPATCH_WEBHOOK` privately in Render. Owner QA: `10266840`. Keep the SendPulse HTTP credential in Make; no SendPulse tokens or personal contacts belong in Git.
+
+Known native-flow limits without the SendPulse editor: its fixed WebApp/stop rows cannot be hidden through the public API; audit clicks are inert rather than visually disabled. The Make Telegram connection currently belongs to the separate Sales bot, so it must not be used to edit this bot's messages. The calculator opens the working Forecast URL and suspends GEO marketing; cross-product prefill/history and automated resume after a Forecast result require a separate authenticated handoff and are not claimed as implemented here. Generic callback buttons in old SendPulse messages use the contact's current revision, so users should continue from the latest card.
+
+Rollback: set `GEO_FUNNEL_VERSION=1` for new entries and unset `GEO_DISPATCH_WEBHOOK` to stop the new dispatcher. Existing reports, paid audit jobs, CRM records and source conversion attribution remain stored.

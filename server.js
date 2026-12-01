@@ -1,5 +1,7 @@
 import {GeoStore,basicMetrics,advanceGeo,geoView,createGeoWorker,createGeoCrmWorker,createGeoNotifier} from './geo-funnel.js';
 import {renderGeoPage} from './geo-pages.js';
+import {GeoDispatch,createGeoDispatchWorker} from './geo-dispatch.js';
+import {initialGeoV4} from './geo-v4.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
 // Top Marketing · AI-Visibility Scanner — backend
@@ -47,8 +49,10 @@ if (conversionOutbox) await conversionOutbox.init();
 const deliverConversions = createConversionWorker({outbox:conversionOutbox});
 if (!reportStore.durable) console.warn('Reports use temporary memory: configure REPORT_DATABASE_URL for persistence');
 
-const geoStore=reportStore.durable?new GeoStore(reportStore.db):null;
+const geoStore=reportStore.durable?new GeoStore(reportStore.db,{version:Number(process.env.GEO_FUNNEL_VERSION)||1}):null;
 if(geoStore)await geoStore.init();
+const geoDispatch=geoStore?new GeoDispatch(geoStore):null;
+if(geoDispatch)await geoDispatch.init();
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
@@ -1499,16 +1503,31 @@ function pdfRecipient(req,res) {
   return createHmac('sha256',secret).update('telegram-pdf:'+chatId).digest('hex');
 }
 // The native SendPulse panel and the Telegram in-app page share one state.
-const geoTestContact=chatId=>(process.env.GEO_TEST_TELEGRAM_IDS||'').split(',').map(v=>v.trim()).includes(String(chatId));
+const geoV4TestContact=chatId=>(process.env.GEO_V4_TEST_CHAT_IDS||'').split(',').map(v=>v.trim()).includes(String(chatId));
+const geoTestContact=chatId=>geoV4TestContact(chatId)||(process.env.GEO_TEST_TELEGRAM_IDS||'').split(',').map(v=>v.trim()).includes(String(chatId));
 const geoEnabled=()=>process.env.GEO_FUNNEL_ENABLED==='true'&&Boolean(geoStore);
 const geoBase=req=>process.env.RENDER_EXTERNAL_URL||`https://${req.get('host')}`;
 const geoCrmWorker=geoStore?createGeoCrmWorker({store:geoStore}):null;
 const geoNotifier=geoStore?createGeoNotifier({store:geoStore,send:telegramSend,base:process.env.RENDER_EXTERNAL_URL}):null;
+const geoDispatchWorker=geoDispatch?createGeoDispatchWorker({dispatch:geoDispatch}):null;
 const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
 async function geoResult(req,token,session,report,channel='web'){return geoView(session,report,await geoStore.job(token),geoBase(req),token,channel);}
 app.use('/geo-assets',express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'assets','geo'),{maxAge:'1d',immutable:false}));
+// Make receives an opaque one-use capability; neither a chat id nor arbitrary
+// content from the public webhook is trusted as an instruction to send.
+app.post('/api/geo-dispatch/:action',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!geoEnabled()||!geoDispatch)return res.status(503).json({ok:false});
+ try{
+  const {dispatch_id,capability}=req.body||{};
+  if(req.params.action==='prepare')return res.json(await geoDispatch.prepare(dispatch_id,capability));
+  if(req.params.action==='claim')return res.json(await geoDispatch.claim(dispatch_id,capability,req.body));
+  if(req.params.action==='receipt')return res.json(await geoDispatch.receipt(dispatch_id,capability,req.body.accepted===true));
+  return res.status(404).json({ok:false});
+ }catch{return res.status(503).json({ok:false});}
+});
 app.post('/api/geo-funnel',async(req,res)=>{
  if(!geoEnabled())return res.status(503).json({ok:false,reason:'geo_not_enabled'});
  const subject=pdfRecipient(req,res);if(!subject)return;
@@ -1517,10 +1536,17 @@ app.post('/api/geo-funnel',async(req,res)=>{
   if(choice==='open'&&req.body.completeReceipt===true)await reportStore.completePdfDelivery(token,subject);
   if(!await reportStore.wasPdfDelivered(token,subject))return res.status(404).json({ok:false});
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
+  // An explicitly allow-listed owner can reset only their delivered conversation
+  // for rollout QA. Reports, paid jobs and CRM records are never removed.
+  if(req.body.ownerTestReset===true&&geoV4TestContact(req.body.chatId)){
+   const old=await geoStore.open(token,subject,report);
+   if(old)await geoStore.save(token,subject,old.revision,{...old.state,...initialGeoV4(old.state.services||[]),isTest:true,telegramChatId:String(req.body.chatId)});
+  }
   const session=await advanceGeo({store:geoStore,token,subject,report,choice,answer,revision,channel:'bot'});
   await geoStore.bindTelegram(token,subject,req.body.chatId);
   if(req.body.phone)await geoStore.setContact(token,subject,req.body.phone,geoTestContact(req.body.chatId));
-  res.json({...await geoResult(req,token,session,report,'bot'),pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
+  const view=await geoResult(req,token,session,report,'bot');
+  res.json({...view,pdfUrl:`${geoBase(req)}/reports/${token}.pdf`,reportUrl:`${geoBase(req)}/report/${token}`});
   void geoCrmWorker().catch(()=>{});
   void geoWorker().catch(()=>console.warn('GEO worker unavailable'));
  }catch(error){console.warn('GEO transition failed:',error.message);res.status(503).json({ok:false});}
@@ -1670,7 +1696,7 @@ app.get('/api/health', (req, res) => {
     reportLayoutVersion:10,discoveryQueryCount:DISCOVERY_QUERY_COUNT,
     models:{chatgpt:OPENAI_MODEL,gemini:GEMINI_MODEL,perplexity:"sonar",claude:CLAUDE_MODEL,analysis:ANALYSIS_MODEL},
     deadlinesMs:{provider:PROVIDER_TIMEOUT_MS,analysis:ANALYSIS_TIMEOUT_MS,queryPlan:PLAN_TIMEOUT_MS},
-    geoFunnel:{version:1,enabled:geoEnabled(),durable:Boolean(geoStore),otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
+    geoFunnel:{version:Number(process.env.GEO_FUNNEL_VERSION)||1,enabled:geoEnabled(),durable:Boolean(geoStore),makeDispatch:Boolean(process.env.GEO_DISPATCH_WEBHOOK),otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
     reportStorage: { kind: reportStore.kind, durable: reportStore.durable },
     adConversions: trackingStatus(process.env, reportStore.durable),
     keys: {
@@ -1695,5 +1721,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   }
   if(geoWorker){const timer=setInterval(()=>{void geoWorker().catch(()=>{});void geoCrmWorker().catch(()=>{});},30000);timer.unref();}
   if(geoNotifier){const timer=setInterval(()=>{void geoNotifier().catch(()=>{});},5000);timer.unref();}
+  if(geoDispatchWorker){const timer=setInterval(()=>{void geoDispatchWorker().catch(()=>console.warn('GEO Make dispatch unavailable'));},5000);timer.unref();}
   app.listen(PORT, () => console.log(`AI-Visibility backend running on http://localhost:${PORT}`));
 }

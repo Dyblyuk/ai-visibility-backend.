@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {buildReportInsights} from './report-insights.js';
+import {initialGeoV4,advanceGeoV4,geoViewV4} from './geo-v4.js';
 
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -11,7 +12,7 @@ export function basicMetrics(report) {
   coveragePercent:i.expectedAnswers?Math.round(100*i.checkedAnswers/i.expectedAnswers):0};
 }
 export class GeoStore {
- constructor(db){this.db=db;}
+ constructor(db,{version=1,clock=Date.now}={}){this.db=db;this.version=version;this.clock=clock;}
  async init(){
   await this.db.query(`CREATE TABLE IF NOT EXISTS geo_funnel_sessions (
    token TEXT PRIMARY KEY REFERENCES ai_visibility_reports(token),subject TEXT NOT NULL,
@@ -31,7 +32,7 @@ export class GeoStore {
  }
  async open(token,subject,report){
   const services=[...new Set((report.queryPlan?.services||[]).map(clean).filter(Boolean))].slice(0,8);
-  const state={stage:'service',services,answers:{},stopped:false,paused:false,startedAt:new Date().toISOString()};
+  const state=this.version===4?initialGeoV4(services,this.clock()):{stage:'service',services,answers:{},stopped:false,paused:false,startedAt:new Date().toISOString()};
   await this.db.query(`INSERT INTO geo_funnel_sessions(token,subject,state) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING`,[token,subject,JSON.stringify(state)]);
   return this.get(token,subject);
  }
@@ -54,7 +55,7 @@ export class GeoStore {
  async finish(id,status,data){await this.db.query(`UPDATE geo_funnel_jobs SET status=$2,data=$3::jsonb,lease_until=NULL,updated_at=NOW() WHERE id=$1 AND status='running'`,[id,status,JSON.stringify(data)]);}
  async progress(id,phase,completedQueries=0){await this.db.query(`UPDATE geo_funnel_jobs SET data=jsonb_set(data,'{progress}',$2::jsonb),updated_at=NOW() WHERE id=$1 AND status='running'`,[id,JSON.stringify({phase,completedQueries,totalQueries:3})]);}
  async bindTelegram(token,subject,chatId){if(!/^\d{4,20}$/.test(String(chatId||'')))return;await this.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND subject=$2`,[token,subject,JSON.stringify({telegramChatId:String(chatId)})]);}
- async notificationJobs(){return (await this.db.query(`SELECT j.*,s.state FROM geo_funnel_jobs j JOIN geo_funnel_sessions s ON s.token=j.report_token WHERE j.created_at>NOW()-INTERVAL '1 day' AND s.state ? 'telegramChatId' AND COALESCE(s.state->>'stopped','false')<>'true' AND (COALESCE(s.state->>'paused','false')<>'true' OR j.status IN ('ready','failed','interrupted','limit_reached')) AND COALESCE(j.notification->>'terminal','false')<>'true' ORDER BY j.created_at LIMIT 10`)).rows;}
+ async notificationJobs(){return (await this.db.query(`SELECT j.*,s.state FROM geo_funnel_jobs j JOIN geo_funnel_sessions s ON s.token=j.report_token WHERE COALESCE(s.state->>'version','1')<>'4' AND j.created_at>NOW()-INTERVAL '1 day' AND s.state ? 'telegramChatId' AND COALESCE(s.state->>'stopped','false')<>'true' AND (COALESCE(s.state->>'paused','false')<>'true' OR j.status IN ('ready','failed','interrupted','limit_reached')) AND COALESCE(j.notification->>'terminal','false')<>'true' ORDER BY j.created_at LIMIT 10`)).rows;}
  async claimNotification(id,now){return (await this.db.query(`UPDATE geo_funnel_jobs SET notification=notification || $2::jsonb WHERE id=$1 AND COALESCE(notification->>'terminal','false')<>'true' AND (notification->>'attempted' IS NULL OR notification->>'messageId' IS NOT NULL) AND (notification->>'attemptedAt' IS NULL OR (notification->>'attemptedAt')::timestamptz<$3::timestamptz-INTERVAL '12 seconds') RETURNING notification`,[id,JSON.stringify({attempted:true,attemptedAt:now}),now])).rows.length===1;}
  async saveNotification(id,data){await this.db.query(`UPDATE geo_funnel_jobs SET notification=notification || $2::jsonb WHERE id=$1`,[id,JSON.stringify(data)]);}
  async request(token,kind,payload){const id=hash(token+'\0'+kind);await this.db.query(`INSERT INTO geo_funnel_requests(id,report_token,kind,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,[id,token,kind,JSON.stringify(payload)]);return id;}
@@ -121,6 +122,7 @@ export function createGeoNotifier({store,send,base,clock=Date.now}){
  }finally{busy=false;}};
 }
 export function geoView(session,report,job,base,token,channel='web'){
+ if(session.state.version===4)return geoViewV4(session,report,job,base,token,basicMetrics(report),geoProgress(job));
  const s=session.state;const m=basicMetrics(report);let text,options,image='service';
  if(s.stopped){text='Поточну GEO-серію зупинено. Ваші звіти залишаються доступними. Повернутися можна за кнопкою нижче.';options=['Повернутися до результатів','Залишити серію зупиненою','Попросити допомогу'];image='report';}
  else if(s.stage==='service'){text=`Можемо деталізувати аналіз за однією послугою.\n\n${s.services.length?'Виберіть напрям:':'Напишіть назву послуги відповіддю на це повідомлення.'}\n${s.services.slice(0,2).map((v,i)=>`${i+1}. ${v}`).join('\n')}\n\nУ базовій перевірці: ${m.recommendationPercent??'—'}% рекомендацій (${m.recommendedAnswers}/${m.checkedAnswers}); ${m.recommendedScenarios}/${m.totalScenarios} сценаріїв. Це вибірка відповідей, не відсоток знання бренду всіма користувачами AI.`;options=[s.services[0]||'Ввести послугу',s.services[1]||'Ввести послугу','Інша послуга'];}
@@ -143,6 +145,7 @@ export function geoView(session,report,job,base,token,channel='web'){
 }
 export async function advanceGeo({store,token,subject,report,choice,answer,revision,channel='web'}){
  let session=await store.open(token,subject,report);if(!session)throw Error('Recipient mismatch');
+ if(session.state.version===4)return advanceGeoV4({store,token,subject,report,choice,answer,revision});
  if(choice==='open'||choice==='status')return session;
  if(Number(revision)!==session.revision)return session;
  const s=structuredClone(session.state),n=Number(choice),text=clean(answer).slice(0,160);
