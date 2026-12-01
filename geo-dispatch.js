@@ -21,9 +21,10 @@ export class GeoDispatch {
   if(item.kind!=='result'&&!marketingAllowed(session.state,this.clock()))return {ok:false};
   return {ok:true,chatId:session.state.telegramChatId,botId:'6ab386e5289bd2c2e50e2e98'};
  }
- async claim(id,capability,{contactId,providerStatus,pausedUntil}={}){
+ async claim(id,capability,{contactId,providerStatus,pausedUntil,reportToken}={}){
   const item=await this.find(id,capability);if(!item)return {ok:false};
   const session=await this.store.get(item.token,item.subject);if(!session||session.revision!==item.revision)return {ok:false};
+  if(reportToken!==item.token)return {ok:false};
   const providerPaused=pausedUntil&&new Date(pausedUntil).getTime()>this.clock();
   if(Number(providerStatus)!==1||providerPaused||!/^[a-f0-9]{24}$/.test(String(contactId))){await this.db.query(`UPDATE geo_dispatch SET status='suppressed',updated_at=NOW() WHERE id=$1 AND status IN ('queued','sending')`,[id]);return {ok:false};}
   if(item.kind!=='result'&&!marketingAllowed(session.state,this.clock()))return {ok:false};

@@ -31,9 +31,15 @@ export class GeoStore {
   await this.db.query(`ALTER TABLE geo_funnel_jobs ADD COLUMN IF NOT EXISTS notification JSONB NOT NULL DEFAULT '{}'::jsonb`);
  }
  async open(token,subject,report){
+  const existing=await this.get(token,subject);if(existing)return existing;
   const services=[...new Set((report.queryPlan?.services||[]).map(clean).filter(Boolean))].slice(0,8);
   const state=this.version===4?initialGeoV4(services,this.clock()):{stage:'service',services,answers:{},stopped:false,paused:false,startedAt:new Date().toISOString()};
-  await this.db.query(`INSERT INTO geo_funnel_sessions(token,subject,state) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING`,[token,subject,JSON.stringify(state)]);
+  if(state.version===4){
+   const previous=await this.db.query(`SELECT state FROM geo_funnel_sessions WHERE subject=$1 AND state->>'version'='4' ORDER BY updated_at DESC LIMIT 10`,[subject]);
+   state.seen=[...new Set(previous.rows.flatMap(r=>r.state.seen||[]))];
+  }
+  const inserted=await this.db.query(`INSERT INTO geo_funnel_sessions(token,subject,state) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING token`,[token,subject,JSON.stringify(state)]);
+  if(state.version===4&&inserted.rows.length)await this.db.query(`UPDATE geo_funnel_sessions SET state=state || '{"paused":true}'::jsonb,revision=revision+1 WHERE subject=$1 AND token<>$2 AND state->>'version'='4'`,[subject,token]);
   return this.get(token,subject);
  }
  async get(token,subject){const {rows}=await this.db.query('SELECT state,revision FROM geo_funnel_sessions WHERE token=$1 AND subject=$2',[token,subject]);return rows[0]||null;}
@@ -224,3 +230,4 @@ export function createGeoCrmWorker({store,url=process.env.GEO_CRM_CONTEXT_WEBHOO
   }
  }finally{busy=false;}};
 }
+

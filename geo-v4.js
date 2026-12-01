@@ -50,7 +50,7 @@ export function dueGeoNotice(s,now=Date.now()) {
  if(elapsed>=3*60000&&!s.reminded.includes(s.stepId))return {kind:'reminder',stage:s.stage};
  return null;
 }
-export async function advanceGeoV4({store,token,subject,report,choice,answer,revision,now=Date.now()}) {
+export async function advanceGeoV4({store,token,subject,report,choice,answer,revision,now=store.clock?.()??Date.now()}) {
  let session=await store.get(token,subject);
  if(!session)throw Error('Recipient mismatch');
  const job=await store.job(token);

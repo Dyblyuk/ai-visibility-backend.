@@ -33,7 +33,7 @@ test('custom text starts one paid job, all actions freeze while running, manager
   const job=await store.claim();await store.finish(job.id,'failed',job.data);
   const dispatch=new GeoDispatch(store,{clock:()=>start+5000});await dispatch.init();await store.bindTelegram(token,'owner','990001');await dispatch.scan();
   const item=(await dispatch.pending())[0];assert.equal(item.kind,'result');
-  const sent=await dispatch.claim(item.id,item.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:1});assert.equal(sent.ok,true);
+  const sent=await dispatch.claim(item.id,item.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:1,reportToken:token});assert.equal(sent.ok,true);
   session=await store.get(token,'owner');assert.equal(session.state.stage,'offer');await go('1');assert.equal(session.state.stage,'accepted');assert.equal(session.state.paused,true);
   assert.equal((await store.pending()).filter(r=>r.kind==='consultation').length,1);await go('open');assert.equal((await store.pending()).filter(r=>r.kind==='consultation').length,1);
  }finally{await db.close();}
@@ -45,9 +45,9 @@ test('durable Make dispatch dedupes, rejects forged and stale work, checks provi
   const first=(await dispatch.pending())[0];assert.equal((await dispatch.prepare(first.id,'forged')).ok,false);
   let calls=0;const worker=createGeoDispatchWorker({dispatch,url:'https://make.example/hook',fetcher:async()=>{calls++;throw Error('timeout')}});await worker();await worker();assert.equal(calls,1);
   let session=await store.get(token,'owner');await advanceGeo({store,token,subject:'owner',report,choice:'2',revision:session.revision});
-  assert.equal((await dispatch.claim(first.id,first.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:1})).ok,false);
+  assert.equal((await dispatch.claim(first.id,first.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:1,reportToken:token})).ok,false);
   session=await store.get(token,'owner');await dispatch.queue(token,'owner',session,{kind:'reminder',stage:'need'});const item=(await dispatch.pending())[0];
-  assert.equal((await dispatch.claim(item.id,item.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:2})).ok,false);
+  assert.equal((await dispatch.claim(item.id,item.payload.capability,{contactId:'6ab386e5289bd2c2e50e2e98',providerStatus:2,reportToken:token})).ok,false);
   assert.equal((await dispatch.find(item.id,item.payload.capability)).status,'suppressed');
  }finally{await db.close();}
 });
