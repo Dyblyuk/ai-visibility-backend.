@@ -1,6 +1,7 @@
 // Invoked only by the authenticated, one-use Make dispatch. The bot token stays
 // on the server; Make orchestrates the operation without a second credential.
 import {geoView} from './geo-funnel.js';
+import {geoOfferResources,chatgptPresentationCaption} from './geo-offers.js';
 const flow='6b0d7e7963744437a507da1a';
 const strip=v=>String(v||'').replace(/<[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const ok=r=>r?.ok===true||/message is not modified/i.test(r?.description||'');
@@ -16,9 +17,15 @@ export function geoPanelMessages(messages,{token,contactId,base,allReports=false
 }
 export function geoPanelKeyboard(view,source,base,token) {
  if(view.geoStep==='audit')return {inline_keyboard:[]};
- const native=(source.data.reply_markup?.inline_keyboard||[]).flat().filter(b=>b.callback_data).slice(0,3).map((b,i)=>({text:view['geoChoice'+(i+1)],callback_data:b.callback_data}));
+ const callbacks=(source.data.reply_markup?.inline_keyboard||[]).flat().filter(b=>b.callback_data);
+ if(view.geoFlowVersion===5)return {inline_keyboard:(view.geoActions||[]).map(a=>{
+  if(a.url)return [{text:a.text,url:a.url}];
+  const button=callbacks.find(b=>b.text===a.text||b.text===view['geoChoice'+a.choice])||callbacks[a.choice-1];
+  if(!button?.callback_data)throw Error('Native action button is unavailable');
+  return [{text:a.text,callback_data:button.callback_data}];
+ })};
+ const native=callbacks.slice(0,3).map((b,i)=>({text:view['geoChoice'+(i+1)],callback_data:b.callback_data}));
  if(native.length!==3)throw Error('Native action buttons are unavailable');
- if(view.geoFlowVersion===5)return {inline_keyboard:(view.geoActions||[]).map(a=>[a.url?{text:a.text,url:a.url}:{...native[a.choice-1],text:a.text}])};
  const forecast={text:'Розрахувати бюджет і звернення',url:`${base}/geo/${token}/material/forecast`};
  const chatgpt={text:'Переглянути умови ChatGPT Ads',url:`${base}/geo/${token}/material/chatgpt`};
  if(view.geoStep==='forecast')return {inline_keyboard:[[forecast],[native[1]],[native[2]]]};
@@ -32,6 +39,7 @@ export function geoPanelKeyboard(view,source,base,token) {
 export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=Date.now}) {
  let identity;
  const typing=createGeoTypingPulse({store,send,clock});
+ const presentation=createGeoPresentationSender({store,send,clock});
  return async({dispatch_id,capability,messages})=>{
   const item=await dispatch.find(dispatch_id,capability);
   if(!item||item.status!=='claimed'||!['panel','progress'].includes(item.payload.kind))return {ok:false};
@@ -52,7 +60,11 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
    return session.state.stage==='audit'?/^(?:⏳|📄 Перевірку)/u.test(strip(m.data.caption)):strip(m.data.caption).startsWith(prefix);
   });
   const cleared=new Set(session.state.clearedPanelIds||[]);
+  // Do not remove the user's current question while the next native card is
+  // still missing. The audit itself locks previous choices immediately.
+  const clearPrevious=!!current||session.state.stage==='audit';
   for(const m of records){
+   if(!clearPrevious)break;
    const id=m.data.message_id;if(id===current?.data.message_id||cleared.has(id))continue;
    session=await store.get(item.token,item.subject);if(session.revision!==item.revision)return {ok:false,stale:true};
    if(ok(await send('editMessageReplyMarkup',{chat_id:session.state.telegramChatId,message_id:id,reply_markup:{inline_keyboard:[]}})))cleared.add(id);
@@ -69,7 +81,26 @@ export function createGeoPanelRelay({dispatch,store,reportStore,send,base,clock=
   if(session.state.stage==='audit')await typing.start({token:item.token,subject:item.subject,chatId:session.state.telegramChatId,revision:item.revision});
   await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3`,[item.token,item.subject,item.revision,JSON.stringify({clearedPanelIds:[...cleared].slice(-100),telegramPanelId:current.data.message_id,telegramPanelRevision:item.revision,panelSyncedAt:clock()})]);
   await dispatch.mark(item.id,'delivered');
-  return {ok:true,messageId:current.data.message_id,buttons:reply_markup.inline_keyboard.length};
+  const deck=session.state.stage==='chatgpt'?await presentation({token:item.token,subject:item.subject,revision:item.revision}):null;
+  return {ok:true,messageId:current.data.message_id,buttons:reply_markup.inline_keyboard.length,...(deck?{presentation:deck}:{} )};
+ };
+}
+// Called only after the verified Make panel relay. Claim before sending so an
+// ambiguous Telegram acknowledgement can never duplicate the presentation.
+export function createGeoPresentationSender({store,send,clock=Date.now}){
+ return async({token,subject,revision})=>{
+  const session=await store.get(token,subject);
+  if(!session||session.revision!==revision||session.state.stage!=='chatgpt'||session.state.stopped||session.state.paused||session.state.managerRequested)return {status:'suppressed'};
+  const previous=await store.db.query(`SELECT token FROM geo_funnel_sessions WHERE subject=$1 AND state ? 'chatgptPresentationAttemptedAt' LIMIT 1`,[subject]);
+  if(previous.rows.length)return {status:'already_attempted'};
+  const claimed=await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $4::jsonb WHERE token=$1 AND subject=$2 AND revision=$3 AND NOT state ? 'chatgptPresentationAttemptedAt' RETURNING token`,[token,subject,revision,JSON.stringify({chatgptPresentationAttemptedAt:clock()})]);
+  if(!claimed.rows.length)return {status:'already_attempted'};
+  let delivery;
+  try{const r=await send('sendDocument',{chat_id:session.state.telegramChatId,document:geoOfferResources['chatgpt-pdf'],caption:chatgptPresentationCaption});
+   delivery=r?.ok&&Number.isSafeInteger(r.result?.message_id)?{chatgptPresentationStatus:'delivered',chatgptPresentationMessageId:r.result.message_id}:{chatgptPresentationStatus:'needs_review'};
+  }catch{delivery={chatgptPresentationStatus:'needs_review'};}
+  await store.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND subject=$2`,[token,subject,JSON.stringify(delivery)]);
+  return {status:delivery.chatgptPresentationStatus};
  };
 }
 // Telegram clears the typing state after ~5 seconds. Make authorizes this short

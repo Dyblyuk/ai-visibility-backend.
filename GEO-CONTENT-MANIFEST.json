@@ -1,0 +1,30 @@
+{
+  "updated": "2026-12-01",
+  "assets": [
+    {
+      "id": "geo-chatgpt-ads-v2",
+      "purpose": "Immediately recognizable ChatGPT Ads offer in the Telegram GEO funnel",
+      "file": "assets/geo/chatgpt-ads-v2.jpg",
+      "sha256": "1e0c5fbbd7916a0b279847a588e64c9bbb401419f9a8c6acde885291af2e77df",
+      "style": "Top Marketing: #F5781E, #F0F0E6, #141414; editorial collage; large ChatGPT knot mark",
+      "prompt": "Landscape editorial Telegram card; TOP MARKETING; РЕКЛАМА В ChatGPT; Новий канал для вашого бізнесу; large recognizable ChatGPT knot, conceptual laptop, orange/beige/dark palette; no performance claims or invented statistics",
+      "generator": "built-in image_gen",
+      "source": "New agency creative requested by owner; conceptual illustration, no official partnership claim"
+    },
+    {
+      "id": "geo-chatgpt-presentation",
+      "url": "https://topmarketing.com.ua/__l5e/assets-v1/05b02ba6-07ae-4e44-9e8d-1ed2967f6e4b/Top_Marketing_ChatGPT_Ads_Pilot_2026-11-03.pdf",
+      "verifiedMime": "application/pdf",
+      "verifiedBytes": 13161156,
+      "sha256": "25ebe5bb5c23dd16c2e928a5481488b1ff1bafc582f17830abccb95dd9a051e8",
+      "source": "Existing approved agency/pilot presentation, unchanged; visual review of pages 17–20",
+      "delivery": "Once per GEO subscriber through Make-authorized relay; ambiguous sends require review"
+    },
+    {
+      "id": "geo-forecast-link",
+      "url": "https://services.topmarketing.com.ua/kpi-calculator/",
+      "sourceRepository": "Dyblyuk/top-marketing-growth-forecast",
+      "verifiedFunctionality": "Google Ads, Meta Ads or both; source checked in deployed forecast.js and release.json"
+    }
+  ]
+}

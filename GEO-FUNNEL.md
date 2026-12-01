@@ -115,3 +115,18 @@ Assess success by qualified manager requests and held meetings per 100 delivered
 reports. Supporting metrics: task/service completion, confirmed deep PDF delivery,
 Ads requests, forecast opens, unsubscribe/block rate. The current state/dispatch
 records support implementation QA; joined CRM meeting reporting is separate work.
+
+## 2026-12-01 follow-up: visible native keyboard limitation
+
+The owner observed the fixed placeholder rows before Make corrected the keyboard.
+The native UI still requires the dedicated-block replacement described in
+`GEO-NATIVE-UI-REPLACEMENT.md`; it must not be described as an atomic completed fix.
+The prior question is now left visible while a non-audit next card is missing.
+An active audit still clears old actions immediately and rejects late clicks.
+
+ChatGPT Ads uses a new prominent knot-logo card, the current public service page,
+and one automatic copy of the existing agency/pilot presentation. Claim-before-send
+protects against repeated PDFs after an ambiguous acknowledgement. Forecast copy
+covers Google Ads, Meta Ads/Facebook/Instagram or both and opens the canonical
+`services.topmarketing.com.ua/kpi-calculator/` URL. Public material metadata is in
+`GEO-CONTENT-MANIFEST.json`; the original presentation is unchanged.

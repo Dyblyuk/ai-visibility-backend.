@@ -5,6 +5,7 @@ import {GeoStore,advanceGeo,geoView} from '../geo-funnel.js';
 import {PostgresReportStore} from '../report-store.js';
 import {GeoDispatch} from '../geo-dispatch.js';
 import {geoPanelKeyboard,geoPanelMessages,createGeoTypingPulse} from '../geo-panel.js';
+import {geoOfferResources} from '../geo-offers.js';
 const start=Date.parse('2026-12-01T10:00:00Z'),base='https://fixture.example';
 const report={brand:'Fixture',website:base,queryPlan:{services:['Послуга A','Послуга B']},zoneOfInvisibility:[],ts:start};
 const contact='6ab386e5289bd2c2e50e2e98';
@@ -42,10 +43,18 @@ test('short keyboards show exactly the intended actions and a hidden keyboard st
  const token='short-test-token',source={contact_id:contact,chain_id:'6b0d7e7963744437a507da1a',direction:2,data:{photo:'image.jpg',message_id:123,reply_markup:{inline_keyboard:[1,2,3].map(n=>[{text:String(n),callback_data:'action-'+n}])}}};
  assert.equal(geoPanelKeyboard({geoFlowVersion:5,geoStep:'basic',geoActions:[{text:'Послуга',choice:1},{text:'Обговорити',choice:2}]},source,base,token).inline_keyboard.length,2);
  assert.equal(geoPanelKeyboard({geoFlowVersion:5,geoStep:'offer',geoActions:[{text:'Аудит і стратегія',choice:1}]},source,base,token).inline_keyboard.length,1);
+ const dedicated={data:{reply_markup:{inline_keyboard:[[{text:'Оцінити для мене',callback_data:'choice-2'}]]}}};
+ assert.deepEqual(geoPanelKeyboard({geoFlowVersion:5,geoStep:'chatgpt',geoActions:[{text:'Деталі',url:base},{text:'Оцінити для мене',choice:2}]},dedicated,base,token).inline_keyboard[1],[{text:'Оцінити для мене',callback_data:'choice-2'}]);
+ assert.deepEqual(geoPanelKeyboard({geoFlowVersion:5,geoStep:'request_ok',geoActions:[]},{data:{}},base,token),{inline_keyboard:[]});
  assert.deepEqual(geoPanelKeyboard({geoFlowVersion:5,geoStep:'audit'},source,base,token),{inline_keyboard:[]});
  assert.equal(geoPanelMessages([source],{token,contactId:contact,base}).length,0);
  assert.equal(geoPanelMessages([source],{token,contactId:contact,base,knownMessageIds:[123]}).length,1);
  assert.equal(geoPanelMessages([{...source,contact_id:'someone-else'}],{token,contactId:contact,base,knownMessageIds:[123]}).length,0);
+});
+test('forecast explicitly covers Google and Meta and ChatGPT uses the logo card and current service page',()=>{
+ const session={state:{version:4,flowVersion:5,stage:'forecast',services:[],answers:{}},revision:1};
+ let v=geoView(session,report,null,base,'short-test-token','bot');assert.match(v.geoCaption,/Google Ads, Meta Ads/);assert.match(v.geoCaption,/Facebook та Instagram/);assert.equal(v.geoActions.length,1);assert.equal(geoOfferResources.forecast,'https://services.topmarketing.com.ua/kpi-calculator/');
+ session.state.stage='chatgpt';v=geoView(session,report,null,base,'short-test-token','bot');assert.match(v.geoImageUrl,/chatgpt-ads-v2\.jpg$/);assert.match(v.geoCaption,/Презентацію/);assert.equal(geoOfferResources.chatgpt,'https://topmarketing.com.ua/chatgpt-ads');
 });
 test('typing refreshes every four seconds only during the authenticated pending audit and stops after PDF',async()=>{
  let now=start,session={revision:7,state:{stage:'audit',telegramChatId:'990001',pdfDelivered:false}},calls=0,scheduled=[];

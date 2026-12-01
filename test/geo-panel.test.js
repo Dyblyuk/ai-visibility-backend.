@@ -4,7 +4,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {GeoStore,advanceGeo} from '../geo-funnel.js';
 import {PostgresReportStore} from '../report-store.js';
 import {GeoDispatch} from '../geo-dispatch.js';
-import {createGeoPanelRelay,createGeoAuditSender,geoPanelKeyboard} from '../geo-panel.js';
+import {createGeoPanelRelay,createGeoAuditSender,createGeoPresentationSender,geoPanelKeyboard} from '../geo-panel.js';
 const base='https://reports.example.test',contact='6ab386e5289bd2c2e50e2e98',subject='synthetic-owner',token='synthetic-audit-panel';
 const report={brand:'Synthetic clinic',website:'https://fixture.example',queryPlan:{services:['ЛОР'],expectedCount:3},zoneOfInvisibility:[],ts:Date.now()};
 const native=(id,caption)=>({contact_id:contact,chain_id:'6b0d7e7963744437a507da1a',direction:2,data:{message_id:id,photo:'https://photo.example/image.jpg',caption,reply_markup:{inline_keyboard:[[{text:'one',callback_data:'one'}],[{text:'two',callback_data:'two'}],[{text:'three',callback_data:'three'}],[{text:'Мій звіт',web_app:{url:`${base}/geo/${token}`}}]]}}});
@@ -45,3 +45,24 @@ test('forecast and ChatGPT offers have named direct buttons instead of a generic
  assert.match(forecast.inline_keyboard[0][0].url,/\/material\/forecast$/);assert.equal(forecast.inline_keyboard.some(row=>row.some(b=>/Інші|можливості/i.test(b.text))),false);
  const ads=geoPanelKeyboard({geoStep:'chatgpt'},source,base,token);assert.match(ads.inline_keyboard[0][0].url,/\/material\/chatgpt$/);assert.match(ads.inline_keyboard.at(-1)[0].url,/\/material\/forecast$/);
 });
+test('a delayed service card does not erase the previous question before the new card exists',async()=>{
+ const f=await fixture();try{
+  const before=await f.store.get(token,subject);f.session=await f.store.save(token,subject,before.revision,{...before.state,stage:'service'});
+  const {item}=await claim(f,{kind:'panel'}),calls=[];
+  const relay=createGeoPanelRelay({dispatch:f.dispatch,store:f.store,reportStore:f.reports,base,send:async(method,payload)=>{calls.push({method,payload});return method==='getMe'?{ok:true,result:{username:'TopMarketingsbot'}}:{ok:true};}});
+  const result=await relay({dispatch_id:item.id,capability:item.payload.capability,messages:[native(10,'📄 Ваш AI-звіт готовий.')]});
+  assert.equal(result.retryable,true);assert.equal(calls.some(x=>x.method.startsWith('editMessage')),false);
+ }finally{await f.db.close();}
+});
+test('the ChatGPT presentation is confirmed once and an ambiguous send is never replayed',async()=>{
+ for(const confirmed of [true,false]){
+  const f=await fixture();try{
+   const old=await f.store.get(token,subject);const s=await f.store.save(token,subject,old.revision,{...old.state,stage:'chatgpt'});let sends=0;
+   const sender=createGeoPresentationSender({store:f.store,send:async(method,payload)=>{sends++;assert.equal(method,'sendDocument');assert.match(payload.document,/ChatGPT_Ads_Pilot/);if(!confirmed)throw Error('lost acknowledgement');return {ok:true,result:{message_id:345}};}});
+   assert.equal((await sender({token,subject,revision:s.revision})).status,confirmed?'delivered':'needs_review');
+   assert.equal((await sender({token,subject,revision:s.revision})).status,'already_attempted');assert.equal(sends,1);
+   const state=(await f.store.get(token,subject)).state;assert.equal(state.chatgptPresentationStatus,confirmed?'delivered':'needs_review');
+  }finally{await f.db.close();}
+ }
+});
+

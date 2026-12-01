@@ -93,10 +93,10 @@ export function geoShortView(session,report,job,base,token,metrics,progress,now=
   image='consultation';text=(s.resultNotice&&job?.status!=='ready'?'Не вдалося завершити поглиблену перевірку. Ваш базовий звіт збережено.\n\n':'📄 Поглиблений PDF уже у вас. Наступний крок — зрозуміти, що впроваджувати.\n\n')+'На онлайн-розборі з Віталієм Диблюком:\n• пояснимо результати AI та переваги конкурентів;\n• визначимо, що перевірити у технічній частині й контенті сайту;\n• обговоримо пріоритетні послуги та GEO-стратегію;\n• узгодимо обсяг аудиту й індивідуальної пропозиції.\n\nНатисніть кнопку — менеджер зв’яжеться та узгодить зручний час.';
   labels=[native('💬 Обговорити аудит і стратегію',1)];
  }else if(stage==='chatgpt'){
-  image='chatgpt';text='💬 Реклама в ChatGPT: чи може це бути новим джерелом звернень для вашого бізнесу?\n\nОкрім GEO-просування, можна оцінити платний рекламний канал. Перед тестом перевіримо:\n• доступність для вашої ніші та географії;\n• пропозицію й сторінку, на яку вести клієнта;\n• бюджет тесту та критерії якості заявок.\n\nПерегляньте умови пілоту або залиште запит на оцінку для свого бізнесу.';
-  labels=[{text:'📄 Умови реклами в ChatGPT',url:page+'/material/chatgpt'},native('💬 Оцінити для мого бізнесу',2)];
+  image='chatgpt';text='💬 ChatGPT Ads — реклама в ChatGPT для вашого бізнесу.\n\nОцінимо, чи може канал приносити цільові звернення саме вам:\n• перевіримо нішу та географію запуску;\n• підготуємо пропозицію, оголошення й сторінку;\n• узгодимо бюджет тесту та оцінку якості заявок.\n\nПрезентацію з підходом агенції та умовами пілоту надішлемо окремим PDF. За кнопкою — актуальна сторінка послуги з описом запуску.';
+  labels=[{text:'🔎 Детальніше про ChatGPT Ads',url:page+'/material/chatgpt'},native('💬 Оцінити для мого бізнесу',2)];
  }else if(stage==='forecast'||stage==='calc_open'){
-  image='forecast';text='🔮 Скільки бюджету потрібно на Google Ads і скільки звернень можна очікувати?\n\nОтримайте персональний прогноз і початкову стратегію:\n• орієнтир бюджету запуску;\n• можливу кількість і вартість звернень;\n• пріоритетні напрями для реклами.\n\nКнопка відкриє калькулятор на сайті. Заповніть дані — прогноз отримаєте PDF-файлом у цьому ж боті.\n\nЦе розрахунковий сценарій, а не гарантія результату.';
+  image='forecast';text='🔮 Прогноз реклами в Google та Meta: бюджет, звернення й початкова стратегія для вашого бізнесу.\n\nУ калькуляторі можна вибрати Google Ads, Meta Ads (Facebook та Instagram) або обидва канали.\n\nОтримаєте:\n• орієнтир бюджету запуску;\n• можливу кількість і вартість звернень;\n• пріоритетні напрями та стратегію старту.\n\nКнопка відкриє калькулятор на сайті. Заповніть дані — прогноз надійде PDF-файлом у цей самий бот.\n\nЦе розрахунковий сценарій, а не гарантія результату.';
   labels=[{text:'🔮 Отримати прогноз і стратегію',url:page+'/material/forecast'}];
  }else if(['accepted','request_ok'].includes(stage)){
   image='consultation';text=`✅ Ваш запит передано команді.\n\nТема: ${s.topic||'Обговорення звіту'}.\n${s.answers?.goal?'Задача: '+s.answers.goal+'\n':''}\nМенеджер зв’яжеться з вами, уточнить деталі та узгодить консультацію. Сайт, контакт і звіт уже збережені.`;
@@ -110,7 +110,7 @@ export function geoShortView(session,report,job,base,token,metrics,progress,now=
   text=reminders[stage]||text;
  }
  const fm='https://fm.sendpul.se/911733bad820ff33b9a9ebba2d4a2ffe9513477/KPI%20Forecast/';
- const imageUrl=image==='forecast'?fm+'report.jpg':image==='chatgpt'?'https://topmarketing.com.ua/__l5e/assets-v1/370225c8-f26b-4f4b-b838-4fcee2a0a264/chatgpt-nurture-v2-step2-pilot-2026-11-04.png':`${base}/geo-assets/${image}.jpg`;
+ const imageUrl=image==='forecast'?fm+'report.jpg':image==='chatgpt'?`${base}/geo-assets/chatgpt-ads-v2.jpg`:`${base}/geo-assets/${image}.jpg`;
  let caption='';for(const ch of text){const part=escape(ch);if(caption.length+part.length>1010)break;caption+=part;}
  return {ok:true,geoFlowVersion:5,geoCaption:caption,geoImageUrl:imageUrl,geoStep:stage,geoActions:labels,geoChoiceCount:labels.length,geoAcceptsText:input,
   ...Object.fromEntries([1,2,3].map(n=>['geoChoice'+n,clean(labels.find(x=>x.choice===n)?.text||'Дочекайтеся повідомлення').slice(0,50)])),

@@ -3,6 +3,7 @@ import {renderGeoPage} from './geo-pages.js';
 import {GeoDispatch,createGeoDispatchWorker} from './geo-dispatch.js';
 import {createGeoPanelRelay,createGeoAuditSender} from './geo-panel.js';
 import {initialGeoV4} from './geo-v4.js';
+import {geoOfferResources} from './geo-offers.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
 // Top Marketing · AI-Visibility Scanner — backend
@@ -1589,7 +1590,7 @@ app.get('/geo/:token/audit.pdf',async(req,res)=>{
 });
 app.get('/geo/:token/material/:key',async(req,res)=>{
  try{const data=await pageSession(req,res);if(!data)return;
-  const resources={forecast:'https://top-marketing-kpi-forecast.onrender.com/kpi-calculator/',chatgpt:'https://topmarketing.com.ua/__l5e/assets-v1/05b02ba6-07ae-4e44-9e8d-1ed2967f6e4b/Top_Marketing_ChatGPT_Ads_Pilot_2026-11-03.pdf'};
+  const resources=geoOfferResources;
   if(!Object.hasOwn(resources,req.params.key))return res.sendStatus(404);
   const {rows}=await reportStore.db.query('SELECT subject FROM geo_funnel_sessions WHERE token=$1',[req.params.token]);
   const active=await reportStore.db.query(`SELECT token FROM geo_funnel_sessions WHERE subject=$1 AND state->>'stage'='audit' AND COALESCE(state->>'pdfDelivered','false')<>'true' ORDER BY updated_at DESC LIMIT 1`,[rows[0].subject]);
