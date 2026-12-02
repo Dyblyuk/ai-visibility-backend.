@@ -27,8 +27,14 @@ export class LeadDeliveryOutbox {
   async claim(){const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET attempts=attempts+1,next_attempt=NOW()+INTERVAL '2 minutes',updated_at=NOW()
     WHERE event_id=(SELECT event_id FROM ai_lead_delivery_outbox WHERE status='pending' AND next_attempt<=NOW() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`);return rows[0];}
   async finish(row,ack){await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='sent',crm_id=$2,sales_delivered=TRUE,error_code=NULL,updated_at=NOW() WHERE event_id=$1`,[row.event_id,ack.crm_id]);}
+  async acceptReceipt(token,ack){
+    if(ack?.ok!==true||ack.event_id!=='ai-report:'+token||!Number.isSafeInteger(ack.crm_id)||ack.crm_id<1||ack.sales_delivered!==true)return false;
+    const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='sent',crm_id=$3,sales_delivered=TRUE,error_code=NULL,updated_at=NOW()
+      WHERE report_token=$1 AND event_id=$2 AND (crm_id IS NULL OR crm_id=$3) RETURNING event_id`,[token,ack.event_id,ack.crm_id]);
+    return rows.length===1;
+  }
   async review(row,ack){await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='needs_review',crm_id=$2,error_code='SALES_DELIVERY_UNCONFIRMED',updated_at=NOW() WHERE event_id=$1`,[row.event_id,ack.crm_id]);}
-  async retry(row,code){await this.db.query(`UPDATE ai_lead_delivery_outbox SET error_code=$2,next_attempt=NOW()+($3 * INTERVAL '1 second'),updated_at=NOW() WHERE event_id=$1`,[row.event_id,code,Math.min(3600,30*2**Math.min(row.attempts,7))]);}
+  async retry(row,code){await this.db.query(`UPDATE ai_lead_delivery_outbox SET error_code=$2,next_attempt=NOW()+($3 * INTERVAL '1 second'),updated_at=NOW() WHERE event_id=$1 AND status='pending'`,[row.event_id,code,Math.min(3600,30*2**Math.min(row.attempts,7))]);}
   async status(token){return (await this.db.query('SELECT status,attempts,crm_id,sales_delivered,error_code,created_at,updated_at FROM ai_lead_delivery_outbox WHERE report_token=$1',[token])).rows[0]||null;}
 }
 

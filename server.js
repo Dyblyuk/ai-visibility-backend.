@@ -1503,10 +1503,11 @@ app.post('/api/lead-delivery/status',async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET)||!geoV4TestContact(req.body?.operatorChatId))return res.status(401).json({ok:false});
  const {token,action='status'}=req.body||{};
- if(!validReportToken(token)||!['status','repair'].includes(action))return res.status(422).json({ok:false});
+ if(!validReportToken(token)||!['status','repair','receipt'].includes(action))return res.status(422).json({ok:false});
  if(!reportStore.durable)return res.status(503).json({ok:false});
  try{
   const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
+  if(action==='receipt'){const accepted=await leadDeliveryOutbox.acceptReceipt(token,req.body.ack);return res.status(accepted?200:409).json({ok:accepted});}
   const state=(await reportStore.db.query('SELECT state FROM geo_funnel_sessions WHERE token=$1',[token])).rows[0]?.state;
   if(!state?.phone)return res.status(422).json({ok:false,reason:'no_verified_contact'});
   const identity=makeContactEvent(state.phone,report.attribution);
