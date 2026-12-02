@@ -1,5 +1,6 @@
 // The menu only navigates delivered reports belonging to this Telegram subject.
 // It never starts scans, resends PDFs, creates leads or resets an audit.
+import {contactGate} from './menu-access.js';
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 const esc=v=>String(v).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const actions=new Set(['open','ai','reports','discuss','chatgpt','forecast','resume']);
@@ -53,6 +54,7 @@ async function menuView({db,geoStore,subject,action='open',base}){
 // Reuse the native SendPulse mapping contract, including its existing image and
 // caption fields. The action marker is internal to the dedicated menu flow.
 export async function botMenu(args){
+ if(args.contactProvided!==true)return contactGate(args.base);
  const view=await menuView(args);
  return {...view,reportUrl:args.action||'open',geoStep:view.tmMode,geoCaption:view.tmCaption,geoImageUrl:view.tmImage,geoChoice1:view.tmLinkLabel,geoChoice2:view.tmLinkUrl};
 }

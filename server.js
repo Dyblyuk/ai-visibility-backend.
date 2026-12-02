@@ -5,6 +5,7 @@ import {createGeoPanelRelay,createGeoAuditSender} from './geo-panel.js';
 import {initialGeoV4} from './geo-v4.js';
 import {geoOfferResources} from './geo-offers.js';
 import {botMenu} from './bot-menu.js';
+import {createContactMenu,hasSharedContact} from './menu-access.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
 // Top Marketing · AI-Visibility Scanner — backend
@@ -1526,14 +1527,32 @@ const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  plan:async prompt=>{const r=await askClaude(prompt,{maxTokens:1300,model:ANALYSIS_MODEL,timeoutMs:PLAN_TIMEOUT_MS});if(r.error||r.truncated)throw Error('Query planner unavailable');return r.text;},
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
 async function geoResult(req,token,session,report,channel='web'){return geoView(session,report,await geoStore.job(token),geoBase(req),token,channel);}
+const syncContactMenu=createContactMenu(telegramSend);
+app.post('/api/bot-menu-access',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))return res.status(401).json({ok:false});
+ const chatId=String(req.body?.chatId||'');
+ if(!/^\d{4,20}$/.test(chatId))return res.status(422).json({ok:false});
+ try{
+  if(req.body.diagnostics===true&&geoV4TestContact(chatId)){
+   const global=await telegramSend('getMyCommands',{}),personal=await telegramSend('getMyCommands',{scope:{type:'chat',chat_id:chatId}});
+   return res.json({ok:global.ok===true&&personal.ok===true,global:global.result||[],personal:personal.result||[]});
+  }
+  if(typeof req.body.hasContact!=='boolean')return res.status(422).json({ok:false});
+  return res.json(await syncContactMenu(chatId,req.body.hasContact));
+ }catch{return res.status(503).json({ok:false});}
+});
 app.post('/api/bot-menu',async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))return res.status(401).json({ok:false});
  const chatId=String(req.body?.chatId||'');
  if(!/^\d{4,20}$/.test(chatId))return res.status(422).json({ok:false});
+ const contactProvided=hasSharedContact(req.body?.phone);
+ if(!contactProvided)return res.json(await botMenu({contactProvided:false,base:process.env.RENDER_EXTERNAL_URL||geoBase(req)}));
+ void syncContactMenu(chatId,true).catch(()=>console.warn('Contact menu sync deferred'));
  if(!reportStore.durable||!geoStore)return res.status(503).json({ok:false});
  const subject=createHmac('sha256',process.env.SENDPULSE_TRACKING_SECRET).update('telegram-pdf:'+chatId).digest('hex');
- try{return res.json(await botMenu({db:reportStore.db,geoStore,subject,action:req.body?.action||'open',base:process.env.RENDER_EXTERNAL_URL||geoBase(req)}));}
+ try{return res.json(await botMenu({db:reportStore.db,geoStore,subject,contactProvided,action:req.body?.action||'open',base:process.env.RENDER_EXTERNAL_URL||geoBase(req)}));}
  catch(error){return res.status([409,422].includes(error.status)?error.status:503).json({ok:false});}
 });
 app.use('/geo-assets',express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'assets','geo'),{maxAge:'1d',immutable:false}));
@@ -1648,6 +1667,8 @@ app.post('/api/sendpulse-report', async (req, res) => {
     const guarded=req.body.deliveryMode==='once';
     const subject=guarded?pdfRecipient(req,res):null;
     if(guarded&&!subject)return;
+
+    if(guarded&&hasSharedContact(phone))void syncContactMenu(chatId,true).catch(()=>console.warn('Contact menu sync deferred'));
 
     const report = await reportStore.get(token);
     if (!report) {
