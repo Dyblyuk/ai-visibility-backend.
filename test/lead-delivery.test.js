@@ -26,9 +26,11 @@ test('lead survives restart; generic accepted response retries; only exact CRM/S
   const review=createLeadDeliveryWorker({outbox,url:'https://example.com/hook',logger:quiet,fetchFn:async()=>Response.json({ok:false,event_id:crmLeadPayload(uncertain).event_id,crm_id:99,review_required:true})});
   await review();assert.equal((await outbox.status(uncertain.reportToken)).status,'needs_review');
   await review();assert.equal((await outbox.status(uncertain.reportToken)).attempts,1);
+  assert.equal(await outbox.acceptReceipt(uncertain.reportToken,{ok:false,event_id:crmLeadPayload(uncertain).event_id,crm_id:99,sales_delivered:false,review_required:true}),true);
   assert.equal(await outbox.acceptReceipt(uncertain.reportToken,{ok:true,event_id:'wrong',crm_id:99,sales_delivered:true}),false);
   assert.equal(await outbox.acceptReceipt(uncertain.reportToken,{ok:true,event_id:crmLeadPayload(uncertain).event_id,crm_id:99,sales_delivered:true}),true);
   const saved=await outbox.status(uncertain.reportToken);assert.equal(saved.status,'sent');
+  assert.equal(await outbox.acceptReceipt(uncertain.reportToken,{ok:false,event_id:crmLeadPayload(uncertain).event_id,crm_id:99,sales_delivered:false,review_required:true}),false);
   await outbox.retry({event_id:crmLeadPayload(uncertain).event_id,attempts:5},'HTTP_503');
   assert.equal((await outbox.status(uncertain.reportToken)).error_code,null);
  }finally{await db.close();}

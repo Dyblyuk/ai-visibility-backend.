@@ -28,7 +28,13 @@ export class LeadDeliveryOutbox {
     WHERE event_id=(SELECT event_id FROM ai_lead_delivery_outbox WHERE status='pending' AND next_attempt<=NOW() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`);return rows[0];}
   async finish(row,ack){await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='sent',crm_id=$2,sales_delivered=TRUE,error_code=NULL,updated_at=NOW() WHERE event_id=$1`,[row.event_id,ack.crm_id]);}
   async acceptReceipt(token,ack){
-    if(ack?.ok!==true||ack.event_id!=='ai-report:'+token||!Number.isSafeInteger(ack.crm_id)||ack.crm_id<1||ack.sales_delivered!==true)return false;
+    if(ack?.event_id!=='ai-report:'+token||!Number.isSafeInteger(ack.crm_id)||ack.crm_id<1)return false;
+    if(ack.ok===false&&ack.review_required===true&&ack.sales_delivered===false){
+      const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='needs_review',crm_id=$3,error_code='SALES_DELIVERY_UNCONFIRMED',updated_at=NOW()
+        WHERE report_token=$1 AND event_id=$2 AND status<>'sent' AND (crm_id IS NULL OR crm_id=$3) RETURNING event_id`,[token,ack.event_id,ack.crm_id]);
+      return rows.length===1;
+    }
+    if(ack.ok!==true||ack.sales_delivered!==true)return false;
     const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='sent',crm_id=$3,sales_delivered=TRUE,error_code=NULL,updated_at=NOW()
       WHERE report_token=$1 AND event_id=$2 AND (crm_id IS NULL OR crm_id=$3) RETURNING event_id`,[token,ack.event_id,ack.crm_id]);
     return rows.length===1;
