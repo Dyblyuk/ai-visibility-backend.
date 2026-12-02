@@ -11,7 +11,7 @@ export function normalizePhone(value) {
   const digits = value.replace(/\D/g, '');
   return /^[1-9]\d{7,14}$/.test(digits) ? '+' + digits : null;
 }
-export function cleanAttribution(input = {}) {
+export function cleanAttribution(input = {}, observedAt) {
   const out = {};
   for (const key of ['gclid','gbraid','wbraid','fbclid','fbc','fbp']) {
     if (typeof input?.[key] === 'string' && ID.test(input[key])) out[key] = input[key];
@@ -28,7 +28,11 @@ export function cleanAttribution(input = {}) {
     if (['granted','denied'].includes(input?.consent?.[key])) out.consent[key] = input.consent[key];
   }
   if (out.consent.adUserData === 'denied') return {consent: out.consent};
-  if (Number.isFinite(input?.capturedAt)) out.capturedAt = input.capturedAt;
+  const capturedAt=Number.isFinite(input?.capturedAt)?input.capturedAt:observedAt;
+  if(Number.isFinite(capturedAt)&&capturedAt>=946684800000&&capturedAt<=Date.now()+300000)out.capturedAt=Math.floor(capturedAt);
+  // Meta allows formatting a real URL fbclid using the first observed timestamp.
+  // Never invent a click ID or use a retry's time as a historical click time.
+  if(out.fbclid&&!out.fbc&&out.capturedAt)out.fbc='fb.1.'+out.capturedAt+'.'+out.fbclid;
   return out;
 }
 export function trustedSendPulse(provided, expected) {
@@ -159,6 +163,12 @@ export class ConversionOutbox {
       next_attempt=NOW()+($6 * INTERVAL '1 second') WHERE event_id=$1 AND platform=$2`,
       [row.event_id,row.platform,status,receipt,error,Math.min(3600,30*2**Math.min(row.attempts,7))]);
   }
+  async repairUnmatchedMeta(event) {
+    if(!event?.attribution?.fbc||event.attribution?.consent?.adUserData==='denied')return false;
+    const {rows}=await this.db.query(`UPDATE ad_conversion_outbox SET payload=$2::jsonb,status='pending',attempts=0,next_attempt=NOW(),error_code=NULL
+      WHERE event_id=$1 AND platform='meta' AND status='skipped' AND error_code='NO_MATCH_IDENTIFIERS' AND created_at>NOW()-INTERVAL '6 days' RETURNING event_id`,[event.id,JSON.stringify(event)]);
+    return rows.length===1;
+  }
 }
 export function trackingStatus(env, durable) {
   const meta = !!(env.META_PIXEL_ID && env.META_CAPI_ACCESS_TOKEN && env.META_API_VERSION);
@@ -213,7 +223,7 @@ export function createConversionWorker({outbox,env=process.env,fetchFn=fetch}) {
             const data=await request(`https://graph.facebook.com/${env.META_API_VERSION}/${env.META_PIXEL_ID}/events`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.META_CAPI_ACCESS_TOKEN},body:JSON.stringify(payload)});
             if (data.events_received!==1) throw new Error('META_NOT_ACCEPTED');
             await outbox.finish(row,env.META_TEST_EVENT_CODE?'test_sent':'sent',data.fbtrace_id||null);
-            if (row.payload.product==='kpi_calculator') console.info(env.META_TEST_EVENT_CODE?'Forecast Meta test Lead accepted':'Forecast Meta Lead accepted');
+            console.info(row.payload.product==='kpi_calculator'?(env.META_TEST_EVENT_CODE?'Forecast Meta test Lead accepted':'Forecast Meta Lead accepted'):(env.META_TEST_EVENT_CODE?'AI Visibility Meta test Lead accepted':'AI Visibility Meta Lead accepted'));
           } else if (platform==='openaiAds') {
             const pixelId=env.OPENAI_ADS_PIXEL_ID || '13yVDCfoMVdBGt918mtSms';
             const response=await fetchFn('https://bzr.openai.com/v1/events?pid='+encodeURIComponent(pixelId),{

@@ -6,6 +6,7 @@ import {initialGeoV4} from './geo-v4.js';
 import {geoOfferResources} from './geo-offers.js';
 import {botMenu} from './bot-menu.js';
 import {createContactMenu,hasSharedContact} from './menu-access.js';
+import {LeadDeliveryOutbox,createLeadDeliveryWorker} from './lead-delivery.js';
 import {createOtterlyContext} from './otterly-context.js';
 import {assessmentStatus} from './assessment-status.js';
 // Top Marketing · AI-Visibility Scanner — backend
@@ -50,6 +51,8 @@ dotenv.config();
 const reportStore = await createReportStore(process.env.REPORT_DATABASE_URL);
 const conversionOutbox = reportStore.durable ? new ConversionOutbox(reportStore.db) : null;
 if (conversionOutbox) await conversionOutbox.init();
+const leadDeliveryOutbox=reportStore.durable?new LeadDeliveryOutbox(reportStore.db):null;
+if(leadDeliveryOutbox)await leadDeliveryOutbox.init();
 const deliverConversions = createConversionWorker({outbox:conversionOutbox});
 if (!reportStore.durable) console.warn('Reports use temporary memory: configure REPORT_DATABASE_URL for persistence');
 
@@ -153,44 +156,11 @@ const DISCOVERY_ENGINES = (process.env.DISCOVERY_ENGINES || 'chatgpt,gemini,perp
 const LEAD_WEBHOOK_URL = process.env.LEAD_WEBHOOK_URL || '';
 const CRM_LEAD_WEBHOOK_URL = process.env.CRM_LEAD_WEBHOOK_URL || '';
 
+const deliverCrmLeads=createLeadDeliveryWorker({outbox:leadDeliveryOutbox,url:CRM_LEAD_WEBHOOK_URL});
 async function dispatchCrmLead(lead) {
-  if (!CRM_LEAD_WEBHOOK_URL || !lead?.phone) return;
-  const phone = String(lead.phone).trim();
-  const key = lead.reportToken ? 'ai-report:' + lead.reportToken : 'ai:' + phone;
-  const details = ['Бренд: ' + (lead.brand || '—'), 'Ніша: ' + (lead.niche || '—'), 'AI score: ' + (lead.score ?? '—'), 'Сайт: ' + (lead.website || '—'), 'Report token: ' + (lead.reportToken || '—'), 'UTM: ' + JSON.stringify(lead.attribution || {})].join('\\n');
-  const attribution = lead.attribution || {};
-  const trackingFields = [
-    ['UTM Source', 'utm_source'], ['UTM Medium', 'utm_medium'],
-    ['UTM Campaign', 'utm_campaign'], ['UTM Content', 'utm_content'],
-    ['UTM Term', 'utm_term'], ['oppref', 'oppref'], ['gclid', 'gclid'],
-    ['fbclid', 'fbclid'], ['Landing URL', 'landing_url'], ['Referrer', 'referrer']
-  ].filter(([, key]) => attribution[key] != null && String(attribution[key]).trim() !== '')
-    .map(([name, key]) => ({name, value: String(attribution[key])}));
-  const client = {company: lead.brand || 'AI Brand (компанію не вказано)', person: lead.name || 'AI Brand — контакт', lead: true, phones:[phone], emails: lead.email ? [lead.email] : [], comment:details,
-    ...(trackingFields.length ? {custom_fields: trackingFields} : {})};
-  const paidChatgpt = !!attribution.oppref ||
-    (['chatgpt','openai','chatgpt.com'].includes(String(attribution.utm_source || '').toLowerCase()) &&
-     ['cpc','paid','paid_social'].includes(String(attribution.utm_medium || '').toLowerCase()));
-  const payload = {
-    event_id: key,
-    source: paidChatgpt ? 'AI Brand / ChatGPT Ads' : 'AI Brand / Telegram SendPulse',
-    name: client.person,
-    phone,
-    email: lead.email || '',
-    company: client.company,
-    website_url: lead.website || '',
-    score: lead.score,
-    comment: details,
-    is_test: false,
-    utm_source: attribution.utm_source || '',
-    utm_medium: attribution.utm_medium || '',
-    utm_campaign: attribution.utm_campaign || '',
-    utm_content: attribution.utm_content || '',
-    utm_term: attribution.utm_term || '',
-    crm_json_nastya: JSON.stringify({...client, main_responsible_id: 2}),
-    crm_json_yan: JSON.stringify({...client, main_responsible_id: 3})
-  };
-  try {const response = await fetch(CRM_LEAD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)}); if(!response.ok)throw new Error('CRM webhook status ' + response.status);}catch(error){console.warn('AI CRM lead dispatch failed:',error.message);}
+  if(!lead?.phone)return;
+  if(!leadDeliveryOutbox)throw Error('CRM delivery storage unavailable');
+  await leadDeliveryOutbox.enqueue(lead);
 }
 
 const LEADS_FILE = path.join(process.cwd(), 'leads.jsonl');
@@ -1232,7 +1202,7 @@ app.post('/api/save-report', async (req, res) => {
 
     const token = randomBytes(24).toString('hex');
     const report = enrichReport({ brand, niche, website, score, engines, zoneOfInvisibility, issues, queryPlan, ts: Date.now() });
-    report.attribution = cleanAttribution(req.body?.attribution);
+    report.attribution = cleanAttribution(req.body?.attribution,report.ts);
     await reportStore.set(token, report);
 
     const botUsername = process.env.TELEGRAM_BOT_USERNAME || '';
@@ -1528,6 +1498,35 @@ const geoWorker=geoStore?createGeoWorker({store:geoStore,reportStore,
  scan:runDiscoveryQuery,otterly:createOtterlyContext()}):null;
 async function geoResult(req,token,session,report,channel='web'){return geoView(session,report,await geoStore.job(token),geoBase(req),token,channel);}
 const syncContactMenu=createContactMenu(telegramSend);
+// Owner-only operational status/repair. No raw phone, payload or webhook URL is returned.
+app.post('/api/lead-delivery/status',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET)||!geoV4TestContact(req.body?.operatorChatId))return res.status(401).json({ok:false});
+ const {token,action='status'}=req.body||{};
+ if(!validReportToken(token)||!['status','repair'].includes(action))return res.status(422).json({ok:false});
+ if(!reportStore.durable)return res.status(503).json({ok:false});
+ try{
+  const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
+  const state=(await reportStore.db.query('SELECT state FROM geo_funnel_sessions WHERE token=$1',[token])).rows[0]?.state;
+  if(!state?.phone)return res.status(422).json({ok:false,reason:'no_verified_contact'});
+  const identity=makeContactEvent(state.phone,report.attribution);
+  if(!identity)return res.status(422).json({ok:false,reason:'invalid_contact_or_denied'});
+  let repairedMeta=false;
+  if(action==='repair'){
+   if(state.isTest===true)return res.status(422).json({ok:false,reason:'test_contact'});
+   await dispatchCrmLead({phone:state.phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
+   const meta=(await reportStore.db.query("SELECT payload FROM ad_conversion_outbox WHERE event_id=$1 AND platform='meta'",[identity.id])).rows[0];
+   if(meta){
+    const attribution=cleanAttribution(report.attribution,report.ts);
+    // Keep the original contact timestamp, event ID and existing hashed identifiers.
+    repairedMeta=await conversionOutbox.repairUnmatchedMeta({...meta.payload,attribution});
+   }
+  }
+  const conversions=(await reportStore.db.query('SELECT platform,status,attempts,receipt,error_code,created_at FROM ad_conversion_outbox WHERE event_id=$1 ORDER BY platform',[identity.id])).rows;
+  const pdf=(await reportStore.db.query('SELECT delivered_at FROM ai_visibility_pdf_deliveries WHERE report_token=$1',[token])).rows[0];
+  res.json({ok:true,brand:report.brand,pdfDeliveredAt:pdf?.delivered_at||null,leadDelivery:await leadDeliveryOutbox.status(token),conversions,repairedMeta});
+ }catch{res.status(503).json({ok:false,reason:'status_unavailable'});}
+});
 app.post('/api/bot-menu-access',async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))return res.status(401).json({ok:false});
@@ -1689,6 +1688,10 @@ app.post('/api/sendpulse-report', async (req, res) => {
       }
     }
 
+    // Persist the lead before the once-only PDF guard. A delivery retry cannot lose it.
+    if(phone&&!geoTest&&!isGoogleValidation(report.attribution)&&trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))
+      await dispatchCrmLead({phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
+
     let pdfBuffer = await reportStore.getPdf(token);
     if (!pdfBuffer) pdfBuffer = await buildReportPdf({
       brand: report.brand,
@@ -1717,9 +1720,6 @@ app.post('/api/sendpulse-report', async (req, res) => {
     if(guarded&&!await reportStore.beginPdfDelivery(token,subject))
       return res.status(409).json({ok:false,reason:'delivery_in_progress_or_complete'});
 
-    if (phone && !geoTest && !isGoogleValidation(report.attribution)) {
-      void dispatchCrmLead({phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
-    }
     if (LEAD_WEBHOOK_URL && phone && !geoTest && !isGoogleValidation(report.attribution) && await reportStore.claimLeadNotification(token)) {
       fetch(LEAD_WEBHOOK_URL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1769,6 +1769,7 @@ app.get('/api/health', (req, res) => {
     geoFunnel:{version:Number(process.env.GEO_FUNNEL_VERSION)||1,enabled:geoEnabled(),durable:Boolean(geoStore),makeDispatch:Boolean(process.env.GEO_DISPATCH_WEBHOOK),panelSync:process.env.GEO_PANEL_SYNC_ENABLED==='true',auditPdf:process.env.GEO_AUDIT_PDF_ENABLED==='true',otterlyConfigured:Boolean(process.env.OTTERLY_API_KEY&&process.env.OTTERLY_WORKSPACE_ID)},
     reportStorage: { kind: reportStore.kind, durable: reportStore.durable },
     adConversions: trackingStatus(process.env, reportStore.durable),
+    leadDelivery:{durable:Boolean(leadDeliveryOutbox),makeConfigured:Boolean(CRM_LEAD_WEBHOOK_URL),requiresCrmAndSalesReceipt:true},
     keys: {
       openai: Boolean(OPENAI_API_KEY),
       gemini: Boolean(GEMINI_API_KEY),
@@ -1789,6 +1790,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     timer.unref();
     void deliverConversions().catch(() => console.warn('Conversion worker unavailable'));
   }
+  if(leadDeliveryOutbox){const timer=setInterval(()=>void deliverCrmLeads().catch(()=>console.warn('AI lead delivery worker unavailable')),15000);timer.unref();void deliverCrmLeads().catch(()=>console.warn('AI lead delivery worker unavailable'));}
   if(geoWorker){const timer=setInterval(()=>{void geoWorker().catch(()=>{});void geoCrmWorker().catch(()=>{});},30000);timer.unref();}
   if(geoNotifier){const timer=setInterval(()=>{void geoNotifier().catch(()=>{});},5000);timer.unref();}
   if(geoDispatchWorker){const timer=setInterval(()=>{void geoDispatchWorker().catch(()=>console.warn('GEO Make dispatch unavailable'));},5000);timer.unref();}

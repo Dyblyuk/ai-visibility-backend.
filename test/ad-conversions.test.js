@@ -11,6 +11,33 @@ const env={ADS_CONVERSIONS_ENABLED:'true',SENDPULSE_TRACKING_SECRET:'test-only',
 const attribution={gclid:'google_test_click',fbc:'fb.1.123.meta_test_click',fbp:'fb.1.123.456',consent:{adUserData:'granted'}};
 const event=makeContactEvent('+380 (67) 123-45-67',attribution);
 
+test('Meta formats a real fbclid at its first observed time, preserves cookie, and never fabricates matching IDs',()=>{
+ const seen=Date.now()-60000;
+ const a=cleanAttribution({fbclid:'AbCd_case_Sensitive',consent:{}},seen);
+ assert.equal(a.fbc,'fb.1.'+seen+'.AbCd_case_Sensitive');
+ assert.equal(cleanAttribution({fbclid:'click',fbc:'fb.1.100.existing'},seen).fbc,'fb.1.100.existing');
+ assert.equal(cleanAttribution({utm_source:'fb'},seen).fbc,undefined);
+ assert.equal(cleanAttribution({fbclid:'click'}).fbc,undefined);
+ assert.equal(cleanAttribution({fbclid:'click',consent:{adUserData:'denied'}},seen).fbc,undefined);
+ assert.ok(metaPayload(makeContactEvent('+380000000001',a),env));
+});
+
+test('repair only requeues previously unmatched Meta; original event time and successful receipts survive',async()=>{
+ const db=new PGlite(),outbox=new ConversionOutbox(db);await outbox.init();
+ try{
+  const when=Date.now()-120000,old=makeContactEvent('+380000000001',{fbclid:'real_case_Click'},when);
+  await outbox.enqueue(old);
+  await db.query("UPDATE ad_conversion_outbox SET status='skipped',error_code='NO_MATCH_IDENTIFIERS' WHERE platform='meta'");
+  const fixed={...old,attribution:cleanAttribution(old.attribution,when-60000)};
+  assert.equal(await outbox.repairUnmatchedMeta(fixed),true);
+  let row=(await db.query("SELECT * FROM ad_conversion_outbox WHERE platform='meta'")).rows[0];
+  assert.equal(row.status,'pending');assert.equal(row.payload.time,old.time);assert.equal(row.payload.id,old.id);
+  await db.query("UPDATE ad_conversion_outbox SET status='sent',receipt='receipt-1' WHERE platform='meta'");
+  assert.equal(await outbox.repairUnmatchedMeta(fixed),false);
+  row=(await db.query("SELECT * FROM ad_conversion_outbox WHERE platform='meta'")).rows[0];assert.equal(row.receipt,'receipt-1');
+ }finally{await db.close();}
+});
+
 test('only valid contacts yield conversions, consent denial prevents them, source authentication fails closed',()=>{
   for(const phone of ['',null,'{{Phone}}','0671234567','abc123456789','123']) assert.equal(normalizePhone(phone),null);
   assert.equal(normalizePhone('380671234567'),'+380671234567');
