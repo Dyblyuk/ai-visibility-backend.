@@ -5,7 +5,7 @@ const esc=v=>String(v).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const actions=new Set(['open','ai','reports','discuss','chatgpt','forecast','resume']);
 const pending=new Set(['queued','running']);
 const art='https://top-marketing-kpi-forecast.onrender.com/kpi-calculator/forecast-art/v1/';
-export async function botMenu({db,geoStore,subject,action='open',base}){
+async function menuView({db,geoStore,subject,action='open',base}){
  if(!actions.has(action))throw Object.assign(Error('Unknown menu action'),{status:422});
  const rows=(await db.query(`SELECT r.token,r.report,d.delivered_at,j.status AS job_status,s.state,s.revision
   FROM ai_visibility_pdf_deliveries d JOIN ai_visibility_reports r ON r.token=d.report_token
@@ -49,4 +49,10 @@ export async function botMenu({db,geoStore,subject,action='open',base}){
  if(action==='ai')return {...result,tmMode:'link',tmCaption:'🔎 Як AI бачить ваш бренд?\n\nПеревірте сайт у ChatGPT, Claude, Gemini та Perplexity: чи рекомендують вас, кого називають замість вас і з чого почати покращення.\n\nПісля перевірки натисніть «Отримати звіт» на сторінці результату. PDF надійде в цей бот.',tmImage:`${base}/geo-assets/service.jpg`};
  if(action==='forecast')return {...result,tmMode:'link',tmCaption:'📊 Прогноз реклами в Google та Meta\n\nОтримайте орієнтир бюджету, можливих звернень і початкову стратегію для свого бізнесу. Виберіть Google Ads, Meta Ads або обидва канали.\n\nЗаповніть калькулятор на сайті та поверніться сюди за кнопкою отримання PDF. Прогноз — розрахунковий сценарій, а не гарантія результатів.',tmImage:art+'report.jpg',tmLinkLabel:'📊 Розрахувати прогноз',tmLinkUrl:'https://services.topmarketing.com.ua/kpi-calculator/'};
  return result;
+}
+// Reuse the native SendPulse mapping contract, including its existing image and
+// caption fields. The action marker is internal to the dedicated menu flow.
+export async function botMenu(args){
+ const view=await menuView(args);
+ return {...view,reportUrl:args.action||'open',geoStep:view.tmMode,geoCaption:view.tmCaption,geoImageUrl:view.tmImage,geoChoice1:view.tmLinkLabel,geoChoice2:view.tmLinkUrl};
 }
