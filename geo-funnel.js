@@ -6,7 +6,7 @@ const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 const hash=v=>createHash('sha256').update(v).digest('hex');
 export function basicMetrics(report) {
  const i=buildReportInsights(report);
- return {recommendationPercent:i.checkedAnswers?Math.round(1000*i.summary.totalRecommended/i.checkedAnswers)/10:null,
+ return {recognitionScore:i.recognitionScore,recommendationPercent:i.checkedAnswers?Math.round(1000*i.summary.totalRecommended/i.checkedAnswers)/10:null,
   recommendedAnswers:i.summary.totalRecommended,checkedAnswers:i.checkedAnswers,expectedAnswers:i.expectedAnswers,
   recommendedScenarios:i.queries.filter(q=>q.recommended>0).length,totalScenarios:i.expectedQueries,
   coveragePercent:i.expectedAnswers?Math.round(100*i.checkedAnswers/i.expectedAnswers):0};

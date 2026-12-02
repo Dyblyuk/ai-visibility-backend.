@@ -1,7 +1,7 @@
 {
   "flowId": "6b0f029506269758a9048ed8",
   "name": "GEO v6 — коротка воронка · чисті кнопки",
-  "exportedAt": "2026-12-01",
+  "exportedAt": "2026-12-02",
   "blocks": [
     {
       "key": 0,
@@ -94,11 +94,6 @@
       "messages": [
         {
           "type": "document"
-        },
-        {
-          "type": "photo",
-          "buttons": [],
-          "caption": "{{$['reportSummary']}}\n\nДалі — поглиблена перевірка однієї послуги й персональний GEO-план."
         }
       ]
     },
