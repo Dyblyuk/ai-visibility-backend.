@@ -6,7 +6,7 @@ const esc=v=>String(v).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const actions=new Set(['open','ai','reports','discuss','chatgpt','forecast','resume']);
 const pending=new Set(['queued','running']);
 const art='https://top-marketing-kpi-forecast.onrender.com/kpi-calculator/forecast-art/v1/';
-async function menuView({db,geoStore,subject,action='open',base}){
+async function menuView({db,geoStore,discussions,subject,chatId,phone,isTest=false,action='open',base}){
  if(!actions.has(action))throw Object.assign(Error('Unknown menu action'),{status:422});
  const rows=(await db.query(`SELECT r.token,r.report,d.delivered_at,j.status AS job_status,s.state,s.revision
   FROM ai_visibility_pdf_deliveries d JOIN ai_visibility_reports r ON r.token=d.report_token
@@ -17,6 +17,10 @@ async function menuView({db,geoStore,subject,action='open',base}){
  const selected=busy||latest;
  const result={ok:true,tmMode:'main',tmCaption:'☰ Меню Top Marketing\n\nОберіть інструмент або поверніться до свого звіту. Ваш поточний крок зберігається.',tmImage:art+'needs.jpg',tmLinkLabel:'🔎 Перевірити сайт',tmLinkUrl:'https://topmarketing.com.ua/tools/ai-visibility',tmReportToken:selected?.token||''};
  if(busy)return {...result,tmMode:'geo'};
+ if(discussions){
+  await discussions.pauseForecast(chatId);
+  if(action!=='discuss')await discussions.cancel(subject);
+ }
  // Remember the existing pause value, so opening a menu cannot resubscribe a
  // stopped conversation or resume reminders from a superseded report.
  if(latest?.state&&geoStore){
@@ -32,6 +36,15 @@ async function menuView({db,geoStore,subject,action='open',base}){
   }
  }
  if(action==='resume'&&latest)return {...result,tmMode:'geo'};
+ if(action==='discuss'&&discussions){
+  let context={company:latest?.report?.brand||'',site:latest?.report?.website||''};
+  if(!latest&&discussions.forecastPresent){
+   const f=(await db.query('SELECT form FROM growth_forecast_reports WHERE make_chat_id=$1 AND contact_confirmed_at IS NOT NULL ORDER BY contact_confirmed_at DESC LIMIT 1',[String(chatId)])).rows[0]?.form;
+   if(f)context={company:f.clinic||'',site:f.site||''};
+  }
+  const row=await discussions.begin({subject,chatId,phone,context,test:isTest});
+  return {...result,...discussions.view(row)};
+ }
  if(action==='discuss')return {...result,tmMode:'discussion'};
  if(action==='chatgpt')return {...result,tmMode:'chatgpt'};
  if(action==='reports'&&latest){

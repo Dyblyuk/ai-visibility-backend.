@@ -138,11 +138,18 @@ export function createGeoTypingPulse({store,send,clock=Date.now,schedule=setTime
  return {async start(context){const key=context.token+'\0'+context.subject,old=active.get(key);if(old&&old.revision===context.revision){old.until=clock()+40000;return;}stop(key);const pulse={...context,until:clock()+40000};active.set(key,pulse);await tick(key,pulse);},stop:context=>stop(context.token+'\0'+context.subject)};
 }
 export function createGeoAuditSender({dispatch,store,send,ensurePdf,base}){
- return async({dispatch_id,capability})=>{
+ return async({dispatch_id,capability,mode})=>{
   const item=await dispatch.find(dispatch_id,capability);
   if(!item||item.status!=='claimed'||item.kind!=='result')return {ok:false};
   const session=await store.get(item.token,item.subject),job=await store.job(item.token);
   if(!session||session.revision!==item.revision||session.state.stage!=='audit'||session.state.pdfDelivered||job?.status!=='ready')return {ok:false};
+  if(mode==='sendpulse'){
+   if(!/^[a-f0-9]{24}$/.test(session.state.sendpulseContactId||''))return {ok:false,reason:'contact_not_verified'};
+   try{await ensurePdf(item.token);}catch{await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'pdf_not_ready'};}
+   const locked=await store.db.query("UPDATE geo_dispatch SET status='pdf_sending',updated_at=NOW() WHERE id=$1 AND status='claimed' RETURNING id",[item.id]);
+   if(!locked.rows.length)return {ok:false};
+   return {ok:true,sendBody:JSON.stringify({contact_id:session.state.sendpulseContactId,message:{type:'document',document:`${base}/geo/${item.token}/audit.pdf`,caption:`📄 Поглиблений AI-аналіз послуги «${String(job.data.service).slice(0,150)}».\n\nУ PDF — результати чотирьох AI-систем, конкуренти, повнота перевірки та пріоритетні дії.`,reply_markup:{inline_keyboard:[]}}})};
+  }
   const identity=await send('getMe',{});
   if(!identity?.ok||String(identity.result?.username).toLowerCase()!=='topmarketingsbot'){await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'bot_identity_not_verified'};}
   try{await ensurePdf(item.token);}catch{await dispatch.mark(item.id,'needs_review');return {ok:false,reason:'pdf_not_ready'};}

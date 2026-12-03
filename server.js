@@ -5,6 +5,7 @@ import {createGeoPanelRelay,createGeoAuditSender} from './geo-panel.js';
 import {initialGeoV4} from './geo-v4.js';
 import {geoOfferResources} from './geo-offers.js';
 import {botMenu} from './bot-menu.js';
+import {BotDiscussions} from './bot-discussions.js';
 import {createContactMenu,hasSharedContact} from './menu-access.js';
 import {LeadDeliveryOutbox,createLeadDeliveryWorker} from './lead-delivery.js';
 import {createOtterlyContext} from './otterly-context.js';
@@ -53,6 +54,8 @@ const conversionOutbox = reportStore.durable ? new ConversionOutbox(reportStore.
 if (conversionOutbox) await conversionOutbox.init();
 const leadDeliveryOutbox=reportStore.durable?new LeadDeliveryOutbox(reportStore.db):null;
 if(leadDeliveryOutbox)await leadDeliveryOutbox.init();
+const botDiscussions=reportStore.durable?new BotDiscussions(reportStore.db,{outbox:leadDeliveryOutbox,base:process.env.RENDER_EXTERNAL_URL}):null;
+if(botDiscussions)await botDiscussions.init();
 const deliverConversions = createConversionWorker({outbox:conversionOutbox});
 if (!reportStore.durable) console.warn('Reports use temporary memory: configure REPORT_DATABASE_URL for persistence');
 
@@ -1506,8 +1509,8 @@ app.post('/api/lead-delivery/status',async(req,res)=>{
  if(!validReportToken(token)||!['status','repair','receipt'].includes(action))return res.status(422).json({ok:false});
  if(!reportStore.durable)return res.status(503).json({ok:false});
  try{
-  const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
   if(action==='receipt'){const accepted=await leadDeliveryOutbox.acceptReceipt(token,req.body.ack);return res.status(accepted?200:409).json({ok:accepted});}
+  const report=await reportStore.get(token);if(!report)return res.status(404).json({ok:false});
   const state=(await reportStore.db.query('SELECT state FROM geo_funnel_sessions WHERE token=$1',[token])).rows[0]?.state;
   if(!state?.phone)return res.status(422).json({ok:false,reason:'no_verified_contact'});
   const identity=makeContactEvent(state.phone,report.attribution);
@@ -1516,14 +1519,20 @@ app.post('/api/lead-delivery/status',async(req,res)=>{
   if(action==='repair'){
    if(state.isTest===true)return res.status(422).json({ok:false,reason:'test_contact'});
    await dispatchCrmLead({phone:state.phone,brand:report.brand,niche:report.niche,website:report.website,score:report.score,reportToken:token,attribution:report.attribution});
-   const meta=(await reportStore.db.query("SELECT payload FROM ad_conversion_outbox WHERE event_id=$1 AND platform='meta'",[identity.id])).rows[0];
+   const original=await leadDeliveryOutbox.status(token);
+   if(original&&Date.now()-new Date(original.created_at).getTime()<6*86400000){
+    const queued=await conversionOutbox.enqueueMeta({...identity,submissionId:token,time:new Date(original.created_at).toISOString()});repairedMeta=queued.inserted;
+   }
+   const metaId=await conversionOutbox.metaId(identity,token);
+   const meta=(await reportStore.db.query("SELECT payload FROM ad_conversion_outbox WHERE event_id=$1 AND platform='meta'",[metaId])).rows[0];
    if(meta){
     const attribution=cleanAttribution(report.attribution,report.ts);
     // Keep the original contact timestamp, event ID and existing hashed identifiers.
-    repairedMeta=await conversionOutbox.repairUnmatchedMeta({...meta.payload,attribution});
+    repairedMeta=(await conversionOutbox.repairUnmatchedMeta({...meta.payload,attribution}))||repairedMeta;
    }
   }
-  const conversions=(await reportStore.db.query('SELECT platform,status,attempts,receipt,error_code,created_at FROM ad_conversion_outbox WHERE event_id=$1 ORDER BY platform',[identity.id])).rows;
+  const metaId=await conversionOutbox.metaId(identity,token);
+  const conversions=(await reportStore.db.query("SELECT platform,status,attempts,receipt,error_code,created_at FROM ad_conversion_outbox WHERE (platform='meta' AND event_id=$2) OR (platform<>'meta' AND event_id=$1) ORDER BY platform",[identity.id,metaId])).rows;
   const pdf=(await reportStore.db.query('SELECT delivered_at FROM ai_visibility_pdf_deliveries WHERE report_token=$1',[token])).rows[0];
   res.json({ok:true,brand:report.brand,pdfDeliveredAt:pdf?.delivered_at||null,leadDelivery:await leadDeliveryOutbox.status(token),conversions,repairedMeta});
  }catch{res.status(503).json({ok:false,reason:'status_unavailable'});}
@@ -1542,6 +1551,19 @@ app.post('/api/bot-menu-access',async(req,res)=>{
   return res.json(await syncContactMenu(chatId,req.body.hasContact));
  }catch{return res.status(503).json({ok:false});}
 });
+app.post('/api/bot-discussions/:action',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))return res.status(401).json({ok:false});
+ if(!botDiscussions)return res.status(503).json({ok:false});
+ try{
+  if(req.params.action==='events'){
+   const result=await botDiscussions.accept(req.body?.events);
+   res.json(result);void deliverCrmLeads().catch(()=>console.warn('Consultation delivery deferred'));return;
+  }
+  if(req.params.action==='receipt')return res.json(await botDiscussions.receipt(req.body||{}));
+  return res.status(404).json({ok:false});
+ }catch{return res.status(503).json({ok:false});}
+});
 app.post('/api/bot-menu',async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!trustedSendPulse(req.get('x-sendpulse-tracking-secret'),process.env.SENDPULSE_TRACKING_SECRET))return res.status(401).json({ok:false});
@@ -1552,7 +1574,7 @@ app.post('/api/bot-menu',async(req,res)=>{
  void syncContactMenu(chatId,true).catch(()=>console.warn('Contact menu sync deferred'));
  if(!reportStore.durable||!geoStore)return res.status(503).json({ok:false});
  const subject=createHmac('sha256',process.env.SENDPULSE_TRACKING_SECRET).update('telegram-pdf:'+chatId).digest('hex');
- try{return res.json(await botMenu({db:reportStore.db,geoStore,subject,contactProvided,action:req.body?.action||'open',base:process.env.RENDER_EXTERNAL_URL||geoBase(req)}));}
+ try{return res.json(await botMenu({db:reportStore.db,geoStore,discussions:botDiscussions,subject,chatId,phone:req.body?.phone,isTest:geoTestContact(chatId),contactProvided,action:req.body?.action||'open',base:process.env.RENDER_EXTERNAL_URL||geoBase(req)}));}
  catch(error){return res.status([409,422].includes(error.status)?error.status:503).json({ok:false});}
 });
 app.use('/geo-assets',express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'assets','geo'),{maxAge:'1d',immutable:false}));
@@ -1568,6 +1590,7 @@ app.post('/api/geo-dispatch/:action',async(req,res)=>{
   if(req.params.action==='receipt')return res.json(await geoDispatch.receipt(dispatch_id,capability,req.body.accepted===true));
   if(req.params.action==='render-panel')return res.json(await geoPanelRelay({...req.body,messages:req.body.history?.data||req.body.messages}));
   if(req.params.action==='send-audit')return res.json(await geoAuditSender(req.body));
+  if(req.params.action==='audit-receipt')return res.json(await geoDispatch.pdfReceipt(req.body.dispatch_id,req.body.capability,{success:req.body.success===true,messageId:Number(req.body.messageId)}));
   return res.status(404).json({ok:false});
  }catch{return res.status(503).json({ok:false});}
 });
@@ -1668,7 +1691,10 @@ app.post('/api/sendpulse-report', async (req, res) => {
     const subject=guarded?pdfRecipient(req,res):null;
     if(guarded&&!subject)return;
 
-    if(guarded&&hasSharedContact(phone))void syncContactMenu(chatId,true).catch(()=>console.warn('Contact menu sync deferred'));
+    if(guarded&&hasSharedContact(phone)){
+      void syncContactMenu(chatId,true).catch(()=>console.warn('Contact menu sync deferred'));
+      await botDiscussions?.pauseForecast(chatId);
+    }
 
     const report = await reportStore.get(token);
     if (!report) {
@@ -1680,7 +1706,7 @@ app.post('/api/sendpulse-report', async (req, res) => {
     const geoTest=guarded&&geoTestContact(chatId);
     if(geoTest)conversionStatus='test_ignored';
     if (phone&&!geoTest) {
-      const event = makeContactEvent(phone, report.attribution);
+      const event = makeContactEvent(phone, report.attribution);if(event)event.submissionId=token;
       conversionStatus = !event ? 'invalid_contact_or_denied' : !conversionOutbox ? 'storage_not_configured' :
         !trustedSendPulse(req.get('x-sendpulse-tracking-secret'), process.env.SENDPULSE_TRACKING_SECRET) ? 'unverified_source' : 'queued';
       if (conversionStatus === 'queued') {

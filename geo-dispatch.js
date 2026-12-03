@@ -53,6 +53,7 @@ export class GeoDispatch {
    const job=await this.store.job(item.token);
    if(job?.status==='ready'&&this.pdfEnabled(session.state)){
     if(session.state.stage!=='audit'||session.state.pdfDelivered)return {ok:false};
+    await this.db.query(`UPDATE geo_funnel_sessions SET state=state || $3::jsonb WHERE token=$1 AND subject=$2`,[item.token,item.subject,JSON.stringify({sendpulseContactId:contactId})]);
     return {ok:true,deliveryType:'pdf',contactId,pdfUrl:`${this.base}/geo/${item.token}/audit.pdf`,pdfCaption:`📄 Поглиблений AI-аналіз послуги «${String(job.data.service).slice(0,150)}».\n\nУ PDF: рекомендації чотирьох AI-систем, конкуренти, повнота перевірки та пріоритетні дії.`,...geoNativeTarget()};
    }
   }
@@ -70,7 +71,7 @@ export class GeoDispatch {
  }
  async pdfReceipt(id,capability,provider){
   const item=await this.find(id,capability);if(!item||item.kind!=='result'||item.status!=='pdf_sending')return {ok:false};
-  if(provider?.success!==true){await this.mark(id,'needs_review');return {ok:false};}
+  if(provider?.success!==true||!Number.isSafeInteger(provider.messageId)||provider.messageId<1){await this.mark(id,'needs_review');return {ok:false};}
   const session=await this.store.get(item.token,item.subject);if(!session||session.revision!==item.revision||session.state.stage!=='audit')return {ok:false};
   const s=structuredClone(session.state);s.pdfDelivered=true;s.pdfAcceptedAt=new Date(this.clock()).toISOString();s.stage='offer';s.resultNotice=false;s.stepAt=this.clock();s.stepId++;s.notice=null;
   if(provider.messageId)s.auditPdfMessageId=provider.messageId;

@@ -50,7 +50,8 @@ export function confirmCrm(input) {
   const p=lead.p,card=prepared.mode==='noted'?prepared.prior:body;
   const clean=(v,n=450)=>String(v??'').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,n);
   const ai=lead.event.startsWith('ai-report:');
-  const lines=[ai?'🆕 ЗАЯВКА З АНАЛІЗАТОРА AI-БРЕНДУ':'🆕 ЗАЯВКА З САЙТУ TOP MARKETING','👤 '+clean(p.name||card.person||'Контакт'),'📞 +'+lead.digits,'🏢 '+clean(p.company||card.company||'—')];
+  const lines=[p.lead_kind==='bot_consultation'?'💬 ЗАПИТ НА КОНСУЛЬТАЦІЮ З БОТА':ai?'🆕 ЗАЯВКА З АНАЛІЗАТОРА AI-БРЕНДУ':'🆕 ЗАЯВКА З САЙТУ TOP MARKETING','👤 '+clean(p.name||card.person||'Контакт'),'📞 +'+lead.digits,'🏢 '+clean(p.company||card.company||'—')];
+  if(p.lead_kind==='bot_consultation')lines.push('📝 '+clean(p.comment,1200));
   const site=clean(p.website_url||p.website||'',650);if(/^https?:\/\//i.test(site))lines.push('🌐 '+site);
   if(ai)lines.push('📊 AI score: '+clean(p.score??'—',20)+'/100');
   if(card.main_responsible?.name)lines.push('👥 Відповідальний: '+clean(card.main_responsible.name));

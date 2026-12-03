@@ -24,11 +24,19 @@ export class LeadDeliveryOutbox {
     if(!/^ai-report:[a-zA-Z0-9_-]{10,128}$/.test(p.event_id)||!/^\+?[1-9]\d{7,14}$/.test(p.phone))throw Error('INVALID_LEAD');
     await this.db.query(`INSERT INTO ai_lead_delivery_outbox(event_id,report_token,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING`,[p.event_id,lead.reportToken,JSON.stringify(p)]);
   }
+  async enqueueConsultation(request,db=this.db){
+    if(!/^[a-f0-9-]{36}$/.test(request.id)||!/^\+?[1-9]\d{7,14}$/.test(request.phone)||!request.task)throw Error('INVALID_CONSULTATION');
+    const context=request.context||{},summary='Запит на консультацію з меню Telegram\nЗадача клієнта: '+request.task+'\nСайт: '+(context.site||'не вказано');
+    const client={company:context.company||'Звернення з Telegram',person:context.company||'Контакт Telegram',phones:[request.phone],lead:true,comment:summary};
+    const payload={event_id:request.id,lead_kind:'bot_consultation',source:'Telegram / Обговорити задачу',name:client.person,phone:request.phone,company:client.company,website_url:context.site||'',comment:summary,crm_json_nastya:JSON.stringify({...client,main_responsible_id:2}),crm_json_yan:JSON.stringify({...client,main_responsible_id:3})};
+    await db.query('INSERT INTO ai_lead_delivery_outbox(event_id,report_token,payload) VALUES($1,$1,$2::jsonb) ON CONFLICT DO NOTHING',[request.id,JSON.stringify(payload)]);
+  }
   async claim(){const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET attempts=attempts+1,next_attempt=NOW()+INTERVAL '2 minutes',updated_at=NOW()
     WHERE event_id=(SELECT event_id FROM ai_lead_delivery_outbox WHERE status='pending' AND next_attempt<=NOW() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`);return rows[0];}
   async finish(row,ack){await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='sent',crm_id=$2,sales_delivered=TRUE,error_code=NULL,updated_at=NOW() WHERE event_id=$1`,[row.event_id,ack.crm_id]);}
   async acceptReceipt(token,ack){
-    if(ack?.event_id!=='ai-report:'+token||!Number.isSafeInteger(ack.crm_id)||ack.crm_id<1)return false;
+    const expected=/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(token)?token:'ai-report:'+token;
+    if(ack?.event_id!==expected||!Number.isSafeInteger(ack.crm_id)||ack.crm_id<1)return false;
     if(ack.ok===false&&ack.review_required===true&&ack.sales_delivered===false){
       const {rows}=await this.db.query(`UPDATE ai_lead_delivery_outbox SET status='needs_review',crm_id=$3,error_code='SALES_DELIVERY_UNCONFIRMED',updated_at=NOW()
         WHERE report_token=$1 AND event_id=$2 AND status<>'sent' AND (crm_id IS NULL OR crm_id=$3) RETURNING event_id`,[token,ack.event_id,ack.crm_id]);

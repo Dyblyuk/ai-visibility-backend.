@@ -71,6 +71,19 @@ test('forecast and ChatGPT offers have named direct buttons instead of a generic
  assert.match(forecast.inline_keyboard[0][0].url,/\/material\/forecast$/);assert.equal(forecast.inline_keyboard.some(row=>row.some(b=>/Інші|можливості/i.test(b.text))),false);
  const ads=geoPanelKeyboard({geoStep:'chatgpt'},source,base,token);assert.match(ads.inline_keyboard[0][0].url,/\/material\/chatgpt$/);assert.match(ads.inline_keyboard.at(-1)[0].url,/\/material\/forecast$/);
 });
+test('SendPulse PDF preparation locks one send and unlocks the strategy only after its real message receipt',async()=>{
+ const f=await fixture();try{
+  const job=await f.store.claim();await f.store.finish(job.id,'ready',{...job.data,report});
+  const {item}=await claim(f,{kind:'result'});
+  const sender=createGeoAuditSender({dispatch:f.dispatch,store:f.store,base,ensurePdf:async()=>{},send:async()=>assert.fail('No direct Telegram send')});
+  const args={dispatch_id:item.id,capability:item.payload.capability,mode:'sendpulse'};
+  const prepared=await sender(args);assert.equal(prepared.ok,true);
+  const body=JSON.parse(prepared.sendBody);assert.equal(body.contact_id,contact);assert.equal(body.message.type,'document');assert.match(body.message.document,/audit\.pdf$/);
+  assert.equal((await f.store.get(token,subject)).state.stage,'audit');assert.equal((await sender(args)).ok,false);
+  assert.equal((await f.dispatch.pdfReceipt(item.id,item.payload.capability,{success:true,messageId:555})).ok,true);
+  assert.equal((await f.store.get(token,subject)).state.auditPdfMessageId,555);
+ }finally{await f.db.close();}
+});
 test('a delayed service card does not erase the previous question before the new card exists',async()=>{
  const f=await fixture();try{
   const before=await f.store.get(token,subject);f.session=await f.store.save(token,subject,before.revision,{...before.state,stage:'service'});

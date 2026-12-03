@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import {initMetaSubmissions,resolveMetaSubmission,submissionKey,transaction} from './meta-submissions.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const ID = /^[a-zA-Z0-9._~-]{1,512}$/;
@@ -122,12 +123,23 @@ export class ConversionOutbox {
       next_attempt TIMESTAMPTZ NOT NULL DEFAULT NOW(), receipt TEXT, error_code TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(event_id, platform)
     )`);
+    await initMetaSubmissions(this.db);
   }
   async enqueue(event) {
-    for (const platform of (isGoogleValidation(event.attribution) ? ['google'] : ['meta','google','tiktok','openaiAds'])) await this.db.query(
+    if(!isGoogleValidation(event.attribution)&&event.submissionId)await this.enqueueMeta(event);
+    for (const platform of (isGoogleValidation(event.attribution) ? ['google'] : event.submissionId?['google','tiktok','openaiAds']:['meta','google','tiktok','openaiAds'])) await this.db.query(
       'INSERT INTO ad_conversion_outbox(event_id,platform,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING',
       [event.id,platform,JSON.stringify(event)]);
   }
+  async enqueueMeta(event){
+    return transaction(this.db,async c=>{
+      const resolved=await resolveMetaSubmission(c,event);
+      const inserted=await c.query(`INSERT INTO ad_conversion_outbox(event_id,platform,payload) VALUES($1,'meta',$2::jsonb)
+        ON CONFLICT DO NOTHING RETURNING event_id`,[resolved.id,JSON.stringify(resolved)]);
+      return {id:resolved.id,inserted:inserted.rows.length===1};
+    });
+  }
+  async metaId(event,token){return (await this.db.query('SELECT event_id FROM meta_submission_bindings WHERE submission_key=$1',[submissionKey({...event,submissionId:token})])).rows[0]?.event_id||event.id;}
   async claim(platform) {
     const {rows} = await this.db.query(`UPDATE ad_conversion_outbox SET next_attempt=NOW()+INTERVAL '2 minutes', attempts=attempts+1
       WHERE (event_id,platform) IN (SELECT event_id,platform FROM ad_conversion_outbox
@@ -142,10 +154,18 @@ export class ConversionOutbox {
       this.forecastQueueSeen = true;
       console.info('Forecast Meta contact queue connected', {pixelId:/^\d+$/.test(pixelId) ? pixelId : null, mode:testMode ? 'test' : 'live'});
     }
-    // Move the handoff atomically. A previously skipped, unmatched contact has never produced a Lead.
+    const scoped=(await this.db.query("SELECT event_id FROM forecast_meta_contacts WHERE payload ? 'submissionId' ORDER BY confirmed_at LIMIT 50")).rows;
+    for(const f of scoped)await transaction(this.db,async c=>{
+      const row=(await c.query('SELECT event_id,payload,confirmed_at FROM forecast_meta_contacts WHERE event_id=$1 FOR UPDATE SKIP LOCKED',[f.event_id])).rows[0];if(!row)return;
+      const resolved=await resolveMetaSubmission(c,{...row.payload,time:new Date(row.confirmed_at).toISOString()});
+      await c.query(`INSERT INTO ad_conversion_outbox(event_id,platform,payload,created_at) VALUES($1,'meta',$2::jsonb,$3)
+        ON CONFLICT DO NOTHING`,[resolved.id,JSON.stringify(resolved),resolved.time]);
+      await c.query('DELETE FROM forecast_meta_contacts WHERE event_id=$1',[row.event_id]);
+    });
+    // Legacy queued handoffs keep their original identity and receipt.
     await this.db.query(`WITH batch AS (
       SELECT f.event_id FROM forecast_meta_contacts f
-      WHERE NOT EXISTS (SELECT 1 FROM ad_conversion_outbox q WHERE q.event_id=f.event_id AND q.platform='meta'
+      WHERE NOT (f.payload ? 'submissionId') AND NOT EXISTS (SELECT 1 FROM ad_conversion_outbox q WHERE q.event_id=f.event_id AND q.platform='meta'
         AND q.status IN ('pending','processing'))
       ORDER BY f.confirmed_at LIMIT 50 FOR UPDATE SKIP LOCKED
     ), moved AS (
